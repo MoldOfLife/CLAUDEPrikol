@@ -4,6 +4,9 @@
  * but for heavy traffic switch to a paid provider or self-hosted instance.
  */
 
+import { parseUsAddress } from './addressMatch';
+import { mergeSame, order, rate, type PreciseFields, type Precision } from './precise';
+
 export const TRUCK_MPH = 55;
 const M_PER_MI = 1609.344;
 
@@ -11,14 +14,14 @@ const M_PER_MI = 1609.344;
 export const US_BOUNDS: [[number, number], [number, number]] = [[18, -135], [53, -60]];
 const PHOTON_BBOX = '-125.5,24,-66.5,49.5';
 
-export interface Place {
+export interface Place extends PreciseFields {
   label: string;
   sub: string;
   lat: number;
   lon: number;
   /** typed as coordinates: pick resolves the nearest place name */
   coords?: boolean;
-  /** matched down to the house number */
+  /** house number, street and place all match the request, and the point is located (not just the street) */
   exact?: boolean;
 }
 
@@ -31,6 +34,20 @@ export interface Route {
   via: string;
   /** miles of each leg between consecutive points */
   legMiles: number[];
+  /** how the route reaches the final address: last highway exit and the side of the street */
+  approach?: Approach;
+}
+
+export interface Approach {
+  /** highway left at the last exit, e.g. "I 15" */
+  highway?: string;
+  /** exit number, e.g. "45" */
+  exit?: string;
+  /** what the exit signs say, e.g. "Lake Mead Boulevard" */
+  toward?: string;
+  /** street the route ends on */
+  road?: string;
+  side?: 'left' | 'right';
 }
 
 function placeFrom(f: any): Place | null {
@@ -44,7 +61,13 @@ function placeFrom(f: any): Place | null {
   const label = name || street || city || p.state || 'Point';
   const sub = [name && street && name !== street ? street : '', city !== label ? city : '', p.state, p.postcode]
     .filter(Boolean).join(', ');
-  return { label, sub, lat, lon, exact: !!p.housenumber };
+  const precision: Precision = p.housenumber ? 'point' : p.type === 'street' ? 'street'
+    : ['city', 'county', 'state', 'district', 'locality', 'postcode'].includes(p.type) ? 'area' : 'point';
+  return {
+    label, sub, lat, lon, exact: false, precision, src: ['photon'],
+    number: p.housenumber, street: p.street,
+    cand: { number: p.housenumber, street: p.street, city: p.city, state: p.state, zip: p.postcode },
+  };
 }
 
 const STATE_CODES: Record<string, string> = {
@@ -83,17 +106,12 @@ export async function searchLive(q: string, signal: AbortSignal | undefined, onU
   const hit = cache.get(key);
   if (hit) { onUpdate(hit, true); return; }
   const addr = looksLikeAddress(q);
+  const want = parseUsAddress(q);
   let census: Place[] = [], nom: Place[] = [], fuzzy: Place[] = [];
   const merged = () => {
-    const exact: Place[] = [];
-    for (const c of census) {
-      // Census writes the address the way people do (3750 N 5th St); OSM has the exact building
-      const o = nom.find((n) => near(n, c, 400));
-      exact.push(o?.exact ? { ...c, lat: o.lat, lon: o.lon } : c);
-    }
-    for (const n of nom) if (!exact.some((e) => near(e, n, 400))) exact.push(n);
-    const rest = fuzzy.filter((f) => !exact.some((e) => near(e, f, 150)));
-    return [...exact, ...rest].slice(0, 7);
+    if (!addr) return [...nom, ...fuzzy.filter((f) => !nom.some((n) => near(n, f, 150)))].slice(0, 7);
+    // every answer is checked against the request; the same address from several services becomes one entry
+    return order(mergeSame(rate(want, [...census, ...nom, ...fuzzy]))).slice(0, 7);
   };
   const emit = () => { if (!signal?.aborted) { const l = merged(); if (l.length) onUpdate(l, false); } };
   const jobs: Promise<unknown>[] = [photonSearch(q, signal).then((r) => { fuzzy = r; emit(); }).catch(() => {})];
@@ -125,7 +143,7 @@ async function nominatimSearch(q: string, signal?: AbortSignal): Promise<Place[]
   const wait = Math.max(0, nomFree - Date.now());
   nomFree = Math.max(Date.now(), nomFree) + 1000;
   if (wait) await sleep(wait, signal);
-  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&countrycodes=us&addressdetails=1&limit=5`;
+  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&countrycodes=us&addressdetails=1&limit=5&polygon_geojson=1&polygon_threshold=0.000005`;
   const r = await fetch(url, { signal: anySignal(signal, 7000) });
   if (!r.ok) throw new Error(`nominatim ${r.status}`);
   const j = await r.json() as any[];
@@ -136,8 +154,32 @@ async function nominatimSearch(q: string, signal?: AbortSignal): Promise<Place[]
     const st = STATE_CODE[a.state] ?? a.state ?? '';
     const title = street || x.name || city || String(x.display_name).split(',')[0];
     const sub = [title !== city ? city : '', [st, a.postcode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-    return { label: title, sub, lat: +x.lat, lon: +x.lon, exact: !!a.house_number };
+    const lat = +x.lat, lon = +x.lon;
+    let precision: Precision;
+    let footprint: [number, number][] | undefined;
+    if (a.house_number) {
+      // class place / type house = a number placed along the street by its address range (TIGER / interpolation)
+      if (x.category === 'place' && x.type === 'house') precision = 'range';
+      else {
+        footprint = smallRing(x.geojson, lat, lon);
+        precision = footprint && (x.category === 'building' || x.addresstype === 'building' || footprint.length) ? 'building' : 'point';
+      }
+    } else precision = x.category === 'highway' ? 'street' : x.place_rank >= 30 ? 'point' : 'area';
+    return {
+      label: title, sub, lat, lon, exact: false, precision, footprint, src: ['osm'],
+      number: a.house_number, street: a.road,
+      cand: { number: a.house_number, street: a.road, city, state: st, zip: a.postcode },
+    };
   });
+}
+
+/** A building outline from Nominatim; campuses and other big areas are not one building. */
+function smallRing(g: any, lat: number, lon: number): [number, number][] | undefined {
+  if (g?.type !== 'Polygon' || !Array.isArray(g.coordinates?.[0])) return undefined;
+  const ring = g.coordinates[0] as [number, number][];
+  if (ring.length < 4 || ring.length > 400 || !ring.every((c) => Number.isFinite(c?.[0]) && Number.isFinite(c?.[1]))) return undefined;
+  const far = ring.reduce((m, c) => Math.max(m, haversine([lat, lon], [c[1], c[0]]) * M_PER_MI), 0);
+  return far < 250 ? ring.map((c) => [c[0], c[1]]) : undefined;
 }
 
 // ---- US Census geocoder, through our own /api/census (the Census site allows no direct browser calls) ----
@@ -162,11 +204,17 @@ async function censusSearch(q: string, signal?: AbortSignal): Promise<Place[]> {
   const d = await r.json() as { matches?: { address: string; city: string; state: string; zip: string; lat: number; lon: number }[] };
   return (Array.isArray(d.matches) ? d.matches : []).slice(0, 3)
     .filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lon))
-    .map((m) => ({
-      label: tidy(String(m.address).split(',')[0]),
-      sub: `${tidy(String(m.city), true)}, ${String(m.state).slice(0, 2)} ${String(m.zip).slice(0, 10)}`.trim(),
-      lat: m.lat, lon: m.lon, exact: true,
-    }));
+    .map((m) => {
+      const line = tidy(String(m.address).split(',')[0]);
+      const parsed = parseUsAddress(line);
+      const city = tidy(String(m.city), true), state = String(m.state).slice(0, 2), zip = String(m.zip).slice(0, 10);
+      return {
+        label: line, sub: `${city}, ${state} ${zip}`.trim(),
+        lat: m.lat, lon: m.lon, exact: false, precision: 'range' as const, src: ['census'],
+        number: parsed.number, street: parsed.street,
+        cand: { number: parsed.number, street: parsed.street, city, state, zip },
+      };
+    });
 }
 
 function anySignal(signal: AbortSignal | undefined, ms: number): AbortSignal {
@@ -235,7 +283,8 @@ export async function reversePlace(lat: number, lon: number): Promise<Place | nu
  * (it does not offer alternatives for multi-stop routes).
  */
 export async function getRoutes(points: Place[], signal?: AbortSignal): Promise<Route[]> {
-  const coords = points.map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
+  // a known entry point on the address's own street is where the truck really arrives
+  const coords = points.map((p) => p.access ?? p).map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
   const url = `https://router.project-osrm.org/route/v1/driving/${coords}`
     + `?overview=full&geometries=geojson&steps=true&alternatives=${points.length === 2}`;
   const r = await fetch(url, { signal });
@@ -250,8 +299,34 @@ export async function getRoutes(points: Place[], signal?: AbortSignal): Promise<
       truckMin: (miles / TRUCK_MPH) * 60,
       via: mainRoads(rt),
       legMiles: (rt.legs ?? []).map((l: any) => l.distance / M_PER_MI),
+      approach: approachOf(rt.legs?.[rt.legs.length - 1]?.steps ?? []),
     };
   });
+}
+
+/** Last highway exit before the destination, the street it ends on, and the side the address is on. */
+export function approachOf(steps: any[]): Approach | undefined {
+  if (!Array.isArray(steps) || !steps.length) return undefined;
+  const out: Approach = {};
+  let lastRamp = -1;
+  for (let i = steps.length - 1; i >= 0; i--) if (steps[i]?.maneuver?.type === 'off ramp') { lastRamp = i; break; }
+  if (lastRamp >= 0) {
+    const s = steps[lastRamp];
+    for (let i = lastRamp - 1; i >= 0; i--) { // the highway the ramp leaves
+      const ref = String(steps[i]?.ref ?? '').split(';')[0].trim();
+      if (ref) { out.highway = ref; break; }
+    }
+    if (s.exits) out.exit = String(s.exits).split(';')[0].trim().slice(0, 12);
+    if (s.destinations) out.toward = String(s.destinations).split(':').pop()!.split(',')[0].trim().slice(0, 60);
+  }
+  const arrive = steps[steps.length - 1];
+  if (arrive?.maneuver?.type === 'arrive') {
+    out.road = String(arrive.name || steps[steps.length - 2]?.name || '').slice(0, 80) || undefined;
+    const m = arrive.maneuver.modifier;
+    if (m === 'left' || m === 'sharp left' || m === 'slight left') out.side = 'left';
+    if (m === 'right' || m === 'sharp right' || m === 'slight right') out.side = 'right';
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** "I-40, I-15": the roads the route spends the most distance on. */

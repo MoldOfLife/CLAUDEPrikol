@@ -35,7 +35,15 @@ export const finiteIn = (v: unknown, lo: number, hi: number): number | null =>
 export const clampNum = (v: unknown, lo: number, hi: number, fallback = lo): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
-export interface CleanPlace { label: string; sub: string; lat: number; lon: number; coords?: boolean; exact?: boolean }
+const PRECISIONS = ['building', 'point', 'range', 'street', 'area'] as const;
+const MISMATCHES = ['number', 'street', 'state', 'zip', 'city'] as const;
+export interface CleanPlace {
+  label: string; sub: string; lat: number; lon: number; coords?: boolean; exact?: boolean;
+  precision?: typeof PRECISIONS[number]; issues?: typeof MISMATCHES[number][];
+  number?: string; street?: string;
+  access?: { lat: number; lon: number; road: string };
+  footprint?: [number, number][];
+}
 
 /** A place read from a share link or local storage: anything malformed is dropped. */
 export function cleanPlace(a: unknown): CleanPlace | null {
@@ -47,5 +55,23 @@ export function cleanPlace(a: unknown): CleanPlace | null {
   const p: CleanPlace = { label: cleanText(o.label, 160) || `${lat.toFixed(4)}, ${lon.toFixed(4)}`, sub: cleanText(o.sub, 200), lat, lon };
   if (o.coords === true) p.coords = true;
   if (o.exact === true) p.exact = true;
+  if (PRECISIONS.includes(o.precision as never)) p.precision = o.precision as CleanPlace['precision'];
+  if (Array.isArray(o.issues)) p.issues = MISMATCHES.filter((m) => (o.issues as unknown[]).includes(m));
+  const num = cleanText(o.number, 12);
+  if (/^\d{1,6}[A-Z]?(-\d{1,5})?$/.test(num)) p.number = num;
+  const street = cleanText(o.street, 80);
+  if (street) p.street = street;
+  // the entry point and the outline belong to this place: anything far from it is dropped
+  const near = (la: unknown, lo: unknown) => {
+    const y = finiteIn(la, -90, 90), x = finiteIn(lo, -180, 180);
+    return y !== null && x !== null && Math.abs(y - lat) < 0.02 && Math.abs(x - lon) < 0.02 ? [x, y] as [number, number] : null;
+  };
+  const acc = o.access as Record<string, unknown> | undefined;
+  const ap = acc && typeof acc === 'object' ? near(acc.lat, acc.lon) : null;
+  if (ap) p.access = { lat: ap[1], lon: ap[0], road: cleanText(acc!.road, 80) };
+  if (Array.isArray(o.footprint) && o.footprint.length >= 4 && o.footprint.length <= 400) {
+    const ring = o.footprint.map((c) => (Array.isArray(c) ? near(c[1], c[0]) : null));
+    if (ring.every(Boolean)) p.footprint = ring as [number, number][];
+  }
   return p;
 }

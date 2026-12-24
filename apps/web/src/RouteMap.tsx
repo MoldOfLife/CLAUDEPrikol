@@ -7,7 +7,7 @@ import { formatInTz, formatTimeInTz, formatDayInTz, type Arrival, type Segment, 
 import { FlowOverlay } from './flow';
 import { fmtDuration, useI18n } from './i18n';
 import {
-  cumulative, fmtCoords, getRoutes, parseCoords, pointAtMiles, reversePlace, searchLive, searchPlaces, timeAtMile,
+  looksLikeAddress, cumulative, fmtCoords, getRoutes, parseCoords, pointAtMiles, reversePlace, searchLive, searchPlaces, timeAtMile,
   TRUCK_MPH, type Place, type Route,
 } from './geo';
 import { fetchAlerts, fetchRouteWeather, iconFor, type WxAlert, type WxPoint } from './weather';
@@ -19,6 +19,7 @@ import { placeToEnglish } from './ruPlaces';
 import type { TrafficZone } from '@hos/engine';
 import { HUB_CITIES, SMALL_STATES, STATE_LABELS } from './states';
 import { cleanPlace, html, trusted, type SafeHtml } from './safe';
+import { ambiguous, meters, resolvePrecise } from './precise';
 import { hasWebGL, MAPTILER_KEY, satelliteSource, type MapLayer } from './satellite';
 import { MAP_MARKERS, validMarkers } from './mapMarkers';
 
@@ -332,6 +333,10 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     map.addLayer({ id: 'main-casing', type: 'line', source: 'route-main', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0a3d91', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 7, 10, 12] } });
     map.addLayer({ id: 'main-line', type: 'line', source: 'route-main', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3b8bff', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 4, 10, 8] } });
     // rush-hour stretches the truck actually hits (orange over the blue route)
+    map.addSource('places-acc', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'bld-fill', type: 'fill', source: 'places-acc', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#ff3b30', 'fill-opacity': 0.22 } });
+    map.addLayer({ id: 'bld-line', type: 'line', source: 'places-acc', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': '#ff3b30', 'line-width': 2.2 } });
+    map.addLayer({ id: 'last-meters', type: 'line', source: 'places-acc', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round' }, paint: { 'line-color': '#3b8bff', 'line-width': 3, 'line-dasharray': [1, 1.6] } });
     map.addSource('rush', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'rush-glow', type: 'line', source: 'rush', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ff8a00', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 9, 10, 16], 'line-opacity': 0.35, 'line-blur': 4 } });
     map.addLayer({ id: 'rush-line', type: 'line', source: 'rush', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffa31a', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 4, 10, 8] } });
@@ -424,8 +429,23 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     if (placed.length === 1 && !focusing()) map.flyTo({ center: [placed[0].lon, placed[0].lat], zoom: Math.max(map.getZoom(), 6), duration: 1200, padding: fitPad() });
   }, [start, stops]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---- building outlines and the last meters from the truck entry to the building ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const placed = [start, ...active.map((x) => x.place)].filter(Boolean) as Place[];
+    const acc = map.getSource('places-acc') as GeoJSONSource | undefined;
+    acc?.setData({
+      type: 'FeatureCollection',
+      features: placed.flatMap((p): GeoJSON.Feature[] => [
+        ...(p.footprint ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'Polygon' as const, coordinates: [p.footprint] } }] : []),
+        ...(p.access && meters(p.access, p) > 8 ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: [[p.access.lon, p.access.lat], [p.lon, p.lat]] } }] : []),
+      ]),
+    });
+  }, [start, stops, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---- fetch routes through all points ----
-  const routeKey = JSON.stringify([start && [start.lat, start.lon], ...active.map((s) => [s.place!.lat, s.place!.lon])]);
+  const routeKey = JSON.stringify([start, ...active.map((s) => s.place!)].map((p) => p && [p.lat, p.lon, p.access?.lat, p.access?.lon]));
   useEffect(() => {
     if (!start || !active.length) { setRoutes([]); setErr(null); return; }
     const ac = new AbortController();
@@ -736,6 +756,12 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
               <span>{Math.round(route.miles).toLocaleString('en-US')} mi</span>
             </div>
             <div className="small">{t.pureDriving(TRUCK_MPH)}{route.via && t.via(route.via)}</div>
+            {route.approach && (route.approach.exit || route.approach.side) && (
+              <div className="small approach">
+                {[route.approach.exit || route.approach.highway ? t.exitLine(route.approach.highway ?? '', route.approach.exit ?? '', route.approach.toward ?? '') : '',
+                  route.approach.side ? t.sideLine(route.approach.side, route.approach.road ?? '') : ''].filter(Boolean).join(' · ')}
+              </div>
+            )}
             {!planOk && <div className="small">{t.noHos(formatInTz(arrive, tz, locale))}</div>}
             {routes.length > 1 && (
               <div className="alts">
@@ -894,17 +920,37 @@ function PlaceInput({ value, placeholder, onPick }: { value: Place | null; place
         setItems(list); setHi(0); setOpen(true);
         if (done) setBusy(false);
         if (done && !list.length) setNote(t.noMatches);
-        // Enter was pressed before the answer came: take the best match as soon as it is sure
-        if (enterPending.current && list.length && (done || list[0].exact)) { enterPending.current = false; void pick(list[0]); }
+        const asked = !!list.length && list.some((p) => p.number || p.issues);
+        if (done && asked && looksLikeAddress(q)) setNote(ambiguous(list) ? t.pickOne : !list[0].exact ? t.noExact : null);
+        // Enter was pressed before the answer came: take the best match only when it is verified and the only one
+        if (enterPending.current && done && list.length) {
+          enterPending.current = false;
+          const sure = !looksLikeAddress(q) || (list[0].exact && !ambiguous(list));
+          if (sure) void pick(list[0]);
+        }
       }).finally(() => { if (!ac.signal.aborted) setBusy(false); });
     }, 140);
     return () => { clearTimeout(timer); ac.abort(); setBusy(false); };
   }, [text, coord?.lat, coord?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const refining = useRef<AbortController | null>(null);
   async function pick(p: Place) {
     typed.current = false;
     setOpen(false);
-    if (!p.coords) { onPick(p); setItems([]); return; }
+    refining.current?.abort();
+    if (!p.coords) {
+      onPick(p); setItems([]); setNote(null);
+      if (!p.number || !p.street) return;
+      // then the real building with this number and the truck entry on its street
+      const ac = new AbortController();
+      refining.current = ac;
+      setBusy(true);
+      const better = await resolvePrecise(p, ac.signal).catch(() => p);
+      if (ac.signal.aborted) return;
+      setBusy(false);
+      if (better !== p) onPick(better);
+      return;
+    }
     // Exact point from coordinates: keep it, but name it after the nearest place.
     setBusy(true); setNote(t.coordsLooking); setOpen(true);
     const near = await reversePlace(p.lat, p.lon);
@@ -918,7 +964,7 @@ function PlaceInput({ value, placeholder, onPick }: { value: Place | null; place
     <div className="placeInput">
       <input
         value={text} placeholder={placeholder} autoComplete="off" spellCheck={false}
-        onChange={(e) => { typed.current = true; enterPending.current = false; setText(e.target.value); if (!e.target.value) onPick(null); }}
+        onChange={(e) => { typed.current = true; enterPending.current = false; refining.current?.abort(); setText(e.target.value); if (!e.target.value) onPick(null); }}
         onFocus={(e) => { e.target.select(); if (items.length || note) setOpen(true); }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
@@ -939,11 +985,31 @@ function PlaceInput({ value, placeholder, onPick }: { value: Place | null; place
               {p.coords
                 ? <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /><circle cx="12" cy="12" r="1.5" /></svg>
                 : <svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.4" /></svg>}
-              <div><b>{p.label}{p.exact && <i className="exactTag">✓</i>}</b><span>{p.sub}</span></div>
+              <div><b>{p.label}<AccTag p={p} /></b><span>{p.sub}</span></div>
             </li>
           ))}
         </ul>
       )}
+      {!open && value?.number && <AccLine p={value} busy={busy} />}
     </div>
   );
+}
+
+/** Small badge in the suggestion list: how exactly this answer locates the house. */
+function AccTag({ p }: { p: Place }) {
+  const { t } = useI18n();
+  if (p.coords) return null;
+  if (p.issues?.length) return <i className="accTag warn">⚠ {p.issues.map((x) => t.issue[x]).join(', ')}</i>;
+  if (p.exact) return <i className={`accTag ${p.precision}`}>{p.precision === 'range' ? t.prec.range : `✓ ${t.prec[p.precision ?? 'point']}`}</i>;
+  if (p.precision === 'street') return <i className="accTag street">{t.prec.street}</i>;
+  return null;
+}
+
+/** Under the picked address: what is really known about its location. */
+function AccLine({ p, busy }: { p: Place; busy: boolean }) {
+  const { t } = useI18n();
+  if (p.issues?.length) return <div className="accLine warn" role="status">⚠ {t.issueLong(p.issues.map((x) => t.issue[x]).join(', '))}</div>;
+  const parts = [busy && p.precision !== 'building' ? t.findingBuilding : t.precLong[p.precision ?? 'area']];
+  if (p.access?.road) parts.push(t.entryFrom(p.access.road));
+  return <div className={`accLine ${p.precision ?? ''}`} role="status">{p.precision === 'building' || p.precision === 'point' ? '✓ ' : ''}{parts.join(' · ')}</div>;
 }
