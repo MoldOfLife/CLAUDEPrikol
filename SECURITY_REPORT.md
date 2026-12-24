@@ -183,6 +183,6 @@
 - `.env.example`
 
 **Откат:**
-- Локально: `git checkout main`. Там исходное состояние до этой работы, `security-hardening` — все изменения, по коммитам: `git log --oneline main..security-hardening`.
+- Локально: `main` теперь содержит всю работу (безопасность + редизайн). Исходное состояние до неё — коммит `7ec9731`: посмотреть `git checkout 7ec9731`, все изменения по коммитам `git log --oneline 7ec9731..main`. Вернуть `main` назад: `git switch -c before-work 7ec9731` (новая ветка, `main` не трогается).
 - Без git: распакуйте `~/Desktop/hos-eta-backup-2026-12-24.zip`.
 - На Vercel: Deployments → предыдущий деплой → **Promote to Production** (Instant Rollback).
