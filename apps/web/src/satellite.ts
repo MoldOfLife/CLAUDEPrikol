@@ -22,8 +22,8 @@ export const MAPTILER_KEY = /^[A-Za-z0-9]{10,64}$/.test(KEY) ? KEY : '';
 
 const NEW_TAB = 'target="_blank" rel="noopener noreferrer"';
 
-/** Imagery colour: a touch calmer than the raw photos, same for every layer so they blend. */
-const TONE = { 'raster-saturation': -0.12, 'raster-contrast': 0.04, 'raster-fade-duration': 200, 'raster-resampling': 'linear' } as const;
+/** Natural colours; the same settings for every layer so they blend; tiles fade in instead of popping. */
+const TONE = { 'raster-saturation': 0, 'raster-contrast': 0, 'raster-fade-duration': 300, 'raster-resampling': 'linear' } as const;
 
 export interface SatLayer { source: RasterSourceSpecification; layer: Omit<RasterLayerSpecification, 'source'> }
 

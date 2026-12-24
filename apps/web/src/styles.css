@@ -407,18 +407,11 @@ details.more>*:not(summary){margin:6px 0}
 .toast{pointer-events:auto;display:flex;align-items:center;gap:12px;background:var(--text);color:var(--bg);border-radius:var(--r2);padding:8px 8px 8px 14px;font-weight:600;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.5);animation:fade .2s;max-width:calc(100vw - 24px)}
 .toast button{min-height:36px;background:var(--bg);color:var(--text);border-color:var(--bg)}
 
-/* ---- welcome (owner's text, unchanged) ---- */
-.welcome{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.78);display:grid;place-items:center;padding:20px;animation:fade .2s}
-.welcome.out{animation:fadeOut .25s forwards}
-.welcomeCard{width:100%;max-width:400px;background:var(--panel);border:1px solid var(--border);border-radius:var(--r3);padding:24px 20px 20px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
-.welcomeIcon{border-radius:16px}
-.welcomeText{font-size:17px;line-height:1.5;font-weight:600}
-.welcomeBtns{display:flex;flex-direction:column;gap:10px;width:100%}
 
 /* ---- map ---- */
 .mapRoot,.mapRoot .mapBox{position:absolute;inset:0}
 .mapBox{background:var(--bg)}
-.maplibregl-map{font:inherit;background:var(--bg)}
+.maplibregl-map{font:inherit;background:#F5F5F3}
 .mapFail{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--text2);background:var(--bg)}
 .mapFail .ic{width:28px;height:28px}
 .shell.wide .mapFail{padding-left:calc(var(--panelW) + 24px)}
@@ -435,14 +428,14 @@ details.more>*:not(summary){margin:6px 0}
 .stopsBtn b{font-weight:700}
 .mapTruck{width:18px;height:46px;transform:scale(.8);filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
 .truckTop{width:18px;height:46px;display:block}
-.pin-a{width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--onAccent);display:grid;place-items:center;border:3px solid var(--bg);box-shadow:0 2px 8px rgba(0,0,0,.6);cursor:grab}
+.pin-a{width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--onAccent);display:grid;place-items:center;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:grab}
 .pin-a .ic{width:20px;height:20px;stroke-width:2}
 .pin-b{position:relative;width:32px;height:42px;cursor:grab;filter:drop-shadow(0 2px 4px rgba(0,0,0,.6))}
 .pin-b svg{width:32px;height:42px;display:block}
-.pin-b path{fill:var(--text);stroke:var(--bg);stroke-width:2}
-.pin-b.pickup path{fill:var(--field2);stroke:var(--text)}
-.pin-b b{position:absolute;top:7px;left:0;right:0;text-align:center;font-size:12px;font-weight:800;color:var(--bg)}
-.pin-b.pickup b{color:var(--text)}
+.pin-b path{fill:#202124;stroke:#fff;stroke-width:2}
+.pin-b.pickup path{fill:#fff;stroke:#202124}
+.pin-b b{position:absolute;top:7px;left:0;right:0;text-align:center;font-size:12px;font-weight:800;color:#fff}
+.pin-b.pickup b{color:#202124}
 .pin-via{width:30px;height:30px;border-radius:50%;background:var(--field2);color:var(--text);display:grid;place-items:center;border:2px solid var(--text);cursor:grab}
 .pin-via .ic{width:16px;height:16px}
 .seg-pin{display:flex;align-items:center;gap:3px;background:var(--panel);color:var(--text);border:1.5px solid var(--text2);border-radius:99px;padding:2px 6px;font-size:11px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,.6);cursor:pointer}
@@ -452,7 +445,7 @@ details.more>*:not(summary){margin:6px 0}
 .chip-pin{display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--border2);color:var(--text);border-radius:99px;padding:2px 8px 2px 4px;font-size:12px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
 .chip-pin .ic{width:16px;height:16px}
 .chip-pin.bad{border-color:var(--bad);color:var(--badText)}
-.user-pin{width:16px;height:16px;min-height:16px;padding:0;border-radius:50%;background:var(--text2);border:2px solid var(--bg)}
+.user-pin{width:16px;height:16px;min-height:16px;padding:0;border-radius:50%;background:#5F6368;border:2px solid #fff}
 .user-pin.example{opacity:.6}
 .maplibregl-popup.map-tip .maplibregl-popup-content{background:var(--panel);color:var(--text);border:1px solid var(--border2);border-radius:var(--r1);padding:8px 10px;font-size:13px;line-height:1.4;box-shadow:0 8px 20px rgba(0,0,0,.55)}
 .maplibregl-popup.map-tip .maplibregl-popup-tip{border-top-color:var(--border2)!important;border-bottom-color:var(--border2)!important}
@@ -482,7 +475,6 @@ details.more>*:not(summary){margin:6px 0}
 .spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--border2);border-top-color:var(--text);animation:spin .8s linear infinite;flex:none;display:inline-block}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes fade{from{opacity:0}}
-@keyframes fadeOut{to{opacity:0}}
 @keyframes slide{from{transform:translateY(24px);opacity:0}}
 @keyframes pop{from{transform:scale(.4)}}
 @keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
