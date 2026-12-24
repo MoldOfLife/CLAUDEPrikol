@@ -31,6 +31,10 @@ export function cleanText(v: unknown, max: number): string {
 export const finiteIn = (v: unknown, lo: number, hi: number): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null;
 
+/** A number forced into [lo, hi]; not a number at all -> fallback. */
+export const clampNum = (v: unknown, lo: number, hi: number, fallback = lo): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+
 export interface CleanPlace { label: string; sub: string; lat: number; lon: number; coords?: boolean; exact?: boolean }
 
 /** A place read from a share link or local storage: anything malformed is dropped. */

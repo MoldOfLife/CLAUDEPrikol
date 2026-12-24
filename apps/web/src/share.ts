@@ -1,6 +1,6 @@
 /** Route in the URL: #r=<base64url JSON>, so a link opens the same pickup / delivery plan. */
 import type { Place } from './geo';
-import { cleanPlace, finiteIn } from './safe';
+import { clampNum, cleanPlace } from './safe';
 
 export type StopKind = 'pickup' | 'delivery';
 export interface RouteStop { id: string; place: Place | null; kind: StopKind; dwellMin: number }
@@ -27,7 +27,7 @@ export function cleanStop(x: unknown): RouteStop | null {
   return {
     id: typeof o.id === 'string' && /^[a-z0-9]{1,16}$/.test(o.id) ? o.id : newStopId(),
     place, kind: o.kind === 'pickup' ? 'pickup' : 'delivery',
-    dwellMin: Math.round(finiteIn(o.dwellMin, 0, 1440) ?? 0),
+    dwellMin: Math.round(clampNum(o.dwellMin, 0, 1440)),
   };
 }
 
@@ -51,7 +51,7 @@ export function takeLinkRoute(): SharedRoute | null {
     const raw: unknown[] = Array.isArray(j?.p) ? j.p.slice(0, MAX_STOPS) : [];
     const stops: RouteStop[] = raw.filter(Array.isArray).map((a) => ({
       id: newStopId(), place: unpl(a), kind: (a as unknown[])[4] === 0 ? 'pickup' as const : 'delivery' as const,
-      dwellMin: Math.round(finiteIn((a as unknown[])[5], 0, 1440) ?? 0),
+      dwellMin: Math.round(clampNum((a as unknown[])[5], 0, 1440)),
     })).filter((x) => x.place);
     history.replaceState(null, '', location.pathname + location.search);
     if (!stops.length) return null;

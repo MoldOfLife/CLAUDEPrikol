@@ -7,11 +7,13 @@ import { SECURITY_HEADERS } from '../../security/headers.mjs';
 
 /** /api/census on the local servers too (on Vercel it is the function in /api). */
 function localApi(): Plugin {
-  const mount = (server: { middlewares: { use: (path: string, fn: (req: any, res: any) => void) => void } }) =>
+  // returns nothing on purpose: a returned function would be run by Vite as a late hook
+  const mount = (server: { middlewares: { use: (path: string, fn: (req: any, res: any) => void) => void } }): void => {
     server.middlewares.use('/api/census', (req, res) => {
       req.url = '/api/census' + (req.url ?? '');
       void censusHandler(req, res);
     });
+  };
   return { name: 'local-api', configureServer: mount, configurePreviewServer: mount };
 }
 
