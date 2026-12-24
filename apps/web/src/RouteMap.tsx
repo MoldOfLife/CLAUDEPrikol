@@ -24,8 +24,6 @@ const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 4
 /** The map never leaves the USA: panning stops a little past the borders. */
 const US_MAX: [[number, number], [number, number]] = [[-138, 17], [-52, 56]];
 const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing OSRM · Address search OSM Nominatim, US Census · Weather Open-Meteo, NWS';
-/** Optional: live traffic needs a TomTom key (free tier) in VITE_TOMTOM_KEY. */
-const TOMTOM_KEY = (import.meta.env.VITE_TOMTOM_KEY as string | undefined) ?? '';
 const DWELL_OPTIONS = [0, 30, 60, 90, 120, 180, 240, 300, 360, 480];
 type LL = [number, number]; // [lat, lon], like the rest of the app
 
@@ -197,7 +195,6 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   const [sel, setSel] = useState(0);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [traffic, setTraffic] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [truckStops, setTruckStops] = useState<{ state: 'idle' | 'loading' | 'ok' | 'fail'; list: TruckStop[] }>({ state: 'idle', list: [] });
   const [wx, setWx] = useState<{ state: 'idle' | 'loading' | 'ok' | 'fail'; points: WxPoint[]; alerts: WxAlert[]; beyond: boolean }>({ state: 'idle', points: [], alerts: [], beyond: false });
@@ -281,10 +278,6 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     const map = mapRef.current;
     if (!map || !styleOk.current) return;
     if (map.getSource('route-main')) return;
-    if (TOMTOM_KEY) {
-      map.addSource('traffic', { type: 'raster', tiles: [`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${TOMTOM_KEY}`], tileSize: 256, attribution: 'Traffic &copy; TomTom' });
-      map.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', layout: { visibility: traffic ? 'visible' : 'none' }, paint: { 'raster-opacity': 0.9 } });
-    }
     // routes: alternatives under the main one
     map.addSource('route-alts', { type: 'geojson', data: EMPTY });
     map.addSource('route-main', { type: 'geojson', data: EMPTY });
@@ -345,11 +338,6 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     setReady((n) => n + 1); // routes etc. draw into the fresh sources
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- traffic (only with a TomTom key) ----
-  useEffect(() => {
-    const map = mapRef.current;
-    if (map?.getLayer('traffic')) map.setLayoutProperty('traffic', 'visibility', traffic ? 'visible' : 'none');
-  }, [traffic, ready]);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastT = useRef<number>();
@@ -791,11 +779,6 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
         <button className="iconBtn" onClick={recenter} title={t.fitTitle} aria-label={t.fitTitle}>
           <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
         </button>
-        {TOMTOM_KEY && (
-          <button className={`iconBtn ${traffic ? 'on' : ''}`} onClick={() => setTraffic(!traffic)} title={t.traffic} aria-label={t.traffic}>
-            <svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="20" rx="3" /><circle cx="12" cy="7" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="17" r="1.6" /></svg>
-          </button>
-        )}
       </div>
 
       {toast && <div className="mapToast">{toast}</div>}

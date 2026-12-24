@@ -1,10 +1,34 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+// @ts-ignore plain JS module shared with the Vercel function
+import censusHandler from '../../api/census.mjs';
+// @ts-ignore plain JS module shared with vercel.json (a test keeps them equal)
+import { SECURITY_HEADERS } from '../../security/headers.mjs';
+
+/** /api/census on the local servers too (on Vercel it is the function in /api). */
+function localApi(): Plugin {
+  const mount = (server: { middlewares: { use: (path: string, fn: (req: any, res: any) => void) => void } }) =>
+    server.middlewares.use('/api/census', (req, res) => {
+      req.url = '/api/census' + (req.url ?? '');
+      void censusHandler(req, res);
+    });
+  return { name: 'local-api', configureServer: mount, configurePreviewServer: mount };
+}
+
+// The dev server needs an inline script for hot reload, so the strict CSP is used by preview / production only.
+const { 'Content-Security-Policy': _csp, ...devHeaders } = SECURITY_HEADERS as Record<string, string>;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), localApi()],
   // MapLibre ships its own web worker next to its main file; pre-bundling would separate them.
   optimizeDeps: { exclude: ['maplibre-gl'] },
+  // Only this computer by default; `npm run dev:lan` / `serve:lan` open it to the local network on purpose.
+  server: { host: '127.0.0.1', headers: devHeaders },
+  preview: { host: '127.0.0.1', headers: SECURITY_HEADERS },
   // the map library is big and rarely changes: its own file stays cached in the browser across updates
-  build: { chunkSizeWarningLimit: 1200, rollupOptions: { output: { manualChunks: { maplibre: ['maplibre-gl'], react: ['react', 'react-dom'] } } } },
+  build: {
+    sourcemap: false,
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: { output: { manualChunks: { maplibre: ['maplibre-gl'], react: ['react', 'react-dom'] } } },
+  },
 });

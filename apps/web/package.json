@@ -4,9 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:lan": "vite --host 0.0.0.0",
+    "test": "vitest run"
   },
   "dependencies": {
     "@hos/engine": "*",

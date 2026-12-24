@@ -140,23 +140,7 @@ async function nominatimSearch(q: string, signal?: AbortSignal): Promise<Place[]
   });
 }
 
-// ---- US Census geocoder: no CORS, so JSONP (a <script> from geocoding.geo.census.gov) ----
-let jsonpN = 0;
-function jsonp<T>(url: string, signal?: AbortSignal, timeout = 7000): Promise<T> {
-  return new Promise((res, rej) => {
-    const name = `__geo${++jsonpN}`;
-    const w = window as unknown as Record<string, unknown>;
-    const sc = document.createElement('script');
-    const end = () => { clearTimeout(timer); w[name] = () => { /* late answer after abort */ }; sc.remove(); };
-    const timer = setTimeout(() => { end(); rej(new Error('timeout')); }, timeout);
-    w[name] = (d: T) => { end(); delete w[name]; res(d); };
-    sc.onerror = () => { end(); rej(new Error('jsonp')); };
-    signal?.addEventListener('abort', () => { end(); rej(new Error('aborted')); }, { once: true });
-    sc.src = `${url}&callback=${name}`;
-    document.head.appendChild(sc);
-  });
-}
-
+// ---- US Census geocoder, through our own /api/census (the Census site allows no direct browser calls) ----
 const DIRS = new Set(['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW']);
 /** "3750 N 5TH ST" -> "3750 N 5th St", "N LAS VEGAS" -> "North Las Vegas" */
 function tidy(s: string, city = false): string {
@@ -171,15 +155,18 @@ function tidy(s: string, city = false): string {
 }
 
 async function censusSearch(q: string, signal?: AbortSignal): Promise<Place[]> {
+  if (q.length > 200) return [];
   await sleep(120, signal); // a moment of quiet while the user is still typing
-  type M = { matchedAddress: string; coordinates: { x: number; y: number }; addressComponents: { city: string; state: string; zip: string } };
-  const d = await jsonp<{ result: { addressMatches: M[] } }>(
-    `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(q)}&benchmark=Public_AR_Current&format=jsonp`, signal);
-  return (d.result?.addressMatches ?? []).slice(0, 3).map((m) => {
-    const c = m.addressComponents;
-    const street = tidy(m.matchedAddress.split(',')[0]);
-    return { label: street, sub: `${tidy(c.city, true)}, ${c.state} ${c.zip}`.trim(), lat: m.coordinates.y, lon: m.coordinates.x, exact: true };
-  });
+  const r = await fetch(`/api/census?a=${encodeURIComponent(q)}`, { signal: anySignal(signal, 8000) });
+  if (!r.ok) return []; // 400 = not an address, 429 = too fast, 5xx = Census down: other services still answer
+  const d = await r.json() as { matches?: { address: string; city: string; state: string; zip: string; lat: number; lon: number }[] };
+  return (Array.isArray(d.matches) ? d.matches : []).slice(0, 3)
+    .filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lon))
+    .map((m) => ({
+      label: tidy(String(m.address).split(',')[0]),
+      sub: `${tidy(String(m.city), true)}, ${String(m.state).slice(0, 2)} ${String(m.zip).slice(0, 10)}`.trim(),
+      lat: m.lat, lon: m.lon, exact: true,
+    }));
 }
 
 function anySignal(signal: AbortSignal | undefined, ms: number): AbortSignal {
