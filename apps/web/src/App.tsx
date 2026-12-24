@@ -39,7 +39,6 @@ export function App() {
   return (
     <I18nCtx.Provider value={i18n}>
       <Shell lang={lang} setLang={setLang} />
-      <Welcome />
     </I18nCtx.Provider>
   );
 }
@@ -497,35 +496,6 @@ function useSheetDrag(ref: React.RefObject<HTMLElement>, snap: Snap, setSnap: (s
   };
 }
 const justDragged = { current: false };
-
-/** Note on entry: shown once per browser session. The text is the owner's; only the look changed. */
-const NOPE_URL = 'https://cs7.pikabu.ru/post_img/big/2018/02/23/1/15193380341100179320.jpg';
-
-function Welcome() {
-  const [open, setOpen] = useState(() => { try { return sessionStorage.getItem('welcomed') !== '1'; } catch { return true; } });
-  const [leaving, setLeaving] = useState(false);
-  if (!open) return null;
-  const close = () => {
-    try { sessionStorage.setItem('welcomed', '1'); } catch { /* ignore */ }
-    setLeaving(true);
-    window.setTimeout(() => setOpen(false), 250);
-  };
-  return (
-    <div className={`welcome ${leaving ? 'out' : ''}`}>
-      <div className="welcomeCard" role="dialog" aria-modal="true" aria-labelledby="welcome-text">
-        <img src="/icon-192.png" alt="" className="welcomeIcon" width="72" height="72" />
-        <div className="welcomeText" id="welcome-text">
-          Ребята, особо не делитесь этим сайтом.<br />
-          Эта хуйня сделана афтер аурсом для афтер аурсов.
-        </div>
-        <div className="welcomeBtns">
-          <button className="primary big" onClick={close} autoFocus>Договор<Icon name="check" /></button>
-          <button className="secondary big" onClick={() => window.location.assign(NOPE_URL)}>Не, не хочу чото</button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /** Focus goes back where it was when a dialog closes. */
 export function useReturnFocus() {
