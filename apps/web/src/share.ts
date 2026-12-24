@@ -1,5 +1,6 @@
 /** Route in the URL: #r=<base64url JSON>, so a link opens the same pickup / delivery plan. */
 import type { Place } from './geo';
+import { cleanPlace, finiteIn } from './safe';
 
 export type StopKind = 'pickup' | 'delivery';
 export interface RouteStop { id: string; place: Place | null; kind: StopKind; dwellMin: number }
@@ -9,11 +10,28 @@ const enc = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, 
 const dec = (s: string) => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 
 const pl = (p: Place) => [+p.lat.toFixed(5), +p.lon.toFixed(5), p.label, p.sub];
-const unpl = (a: any): Place | null =>
-  Array.isArray(a) && typeof a[0] === 'number' && typeof a[1] === 'number'
-    ? { lat: a[0], lon: a[1], label: String(a[2] ?? ''), sub: String(a[3] ?? '') } : null;
+/** Links come from anyone: every field is checked, text is plain text of limited length. */
+const unpl = (a: unknown): Place | null =>
+  Array.isArray(a) ? cleanPlace({ lat: a[0], lon: a[1], label: a[2], sub: a[3] }) : null;
 
-export const newStopId = () => Math.random().toString(36).slice(2, 9);
+/** At most this many stops, links longer than this are ignored. */
+export const MAX_STOPS = 12;
+const MAX_LINK = 6000;
+
+/** One stop from storage or a link, or null. */
+export function cleanStop(x: unknown): RouteStop | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  const place = o.place == null ? null : cleanPlace(o.place);
+  if (o.place != null && !place) return null;
+  return {
+    id: typeof o.id === 'string' && /^[a-z0-9]{1,16}$/.test(o.id) ? o.id : newStopId(),
+    place, kind: o.kind === 'pickup' ? 'pickup' : 'delivery',
+    dwellMin: Math.round(finiteIn(o.dwellMin, 0, 1440) ?? 0),
+  };
+}
+
+export const newStopId = () => Math.random().toString(36).slice(2, 9).padEnd(4, '0');
 
 export function routeLink(r: SharedRoute): string {
   const body = {
@@ -27,11 +45,14 @@ export function routeLink(r: SharedRoute): string {
 export function takeLinkRoute(): SharedRoute | null {
   const m = /#r=([\w-]+)/.exec(location.hash);
   if (!m) return null;
+  if (m[1].length > MAX_LINK) { history.replaceState(null, '', location.pathname + location.search); return null; }
   try {
     const j = JSON.parse(dec(m[1]));
-    const stops: RouteStop[] = (j.p ?? []).map((a: any[]) => ({
-      id: newStopId(), place: unpl(a), kind: a[4] === 0 ? 'pickup' : 'delivery', dwellMin: Number(a[5]) || 0,
-    })).filter((x: RouteStop) => x.place);
+    const raw: unknown[] = Array.isArray(j?.p) ? j.p.slice(0, MAX_STOPS) : [];
+    const stops: RouteStop[] = raw.filter(Array.isArray).map((a) => ({
+      id: newStopId(), place: unpl(a), kind: (a as unknown[])[4] === 0 ? 'pickup' as const : 'delivery' as const,
+      dwellMin: Math.round(finiteIn((a as unknown[])[5], 0, 1440) ?? 0),
+    })).filter((x) => x.place);
     history.replaceState(null, '', location.pathname + location.search);
     if (!stops.length) return null;
     return { start: unpl(j.s), stops };

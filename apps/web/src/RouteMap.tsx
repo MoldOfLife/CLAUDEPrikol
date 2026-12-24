@@ -12,12 +12,13 @@ import {
 } from './geo';
 import { fetchAlerts, fetchRouteWeather, iconFor, type WxAlert, type WxPoint } from './weather';
 import { brandKey, findTruckStops, type TruckStop } from './truckstops';
-import { newStopId, routeLink, takeLinkRoute, type RouteStop, type StopKind } from './share';
+import { cleanStop, MAX_STOPS, newStopId, routeLink, takeLinkRoute, type RouteStop, type StopKind } from './share';
 import { trafficZones } from './traffic';
 import { nameVariants } from './voiceParse';
 import { placeToEnglish } from './ruPlaces';
 import type { TrafficZone } from '@hos/engine';
 import { HUB_CITIES, SMALL_STATES, STATE_LABELS } from './states';
+import { cleanPlace, html, trusted, type SafeHtml } from './safe';
 
 const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 49.4]]; // [lon, lat]
 /** The map never leaves the USA: panning stops a little past the borders. */
@@ -44,9 +45,11 @@ const store = {
 function initialRoute(): { start: Place | null; stops: RouteStop[] } {
   const link = takeLinkRoute();
   if (link) return link;
-  const v2 = store.get<{ start: Place | null; stops: RouteStop[] }>('route.v2');
-  if (v2?.stops?.length) return v2;
-  return { start: store.get<Place>('route.from'), stops: [{ id: newStopId(), place: store.get<Place>('route.to'), kind: 'delivery', dwellMin: 0 }] };
+  // storage can hold anything (old versions, other scripts): check it like a link
+  const v2 = store.get<{ start?: unknown; stops?: unknown }>('route.v2');
+  const stops = Array.isArray(v2?.stops) ? v2!.stops.slice(0, MAX_STOPS).map(cleanStop).filter((x): x is RouteStop => !!x) : [];
+  if (stops.length) return { start: cleanPlace(v2?.start), stops };
+  return { start: cleanPlace(store.get('route.from')), stops: [{ id: newStopId(), place: cleanPlace(store.get('route.to')), kind: 'delivery', dwellMin: 0 }] };
 }
 
 let workerSet = false;
@@ -87,17 +90,17 @@ const FALLBACK_STYLE: StyleSpecification = {
 
 const TRUCK_SVG = '<svg viewBox="0 0 24 24"><path d="M3 6.5h10.5v9H3z"/><path d="M13.5 9.5h3.8l2.7 3.2v2.8h-6.5z"/><circle cx="7" cy="17" r="1.9"/><circle cx="17" cy="17" r="1.9"/></svg>';
 
-function el(html: string): HTMLElement {
+function el(markup: SafeHtml): HTMLElement {
   const d = document.createElement('div');
-  d.innerHTML = html;
+  d.innerHTML = markup.value; // SafeHtml: every value inside was escaped
   return d.firstElementChild as HTMLElement;
 }
-const startEl = () => el(`<div class="pin pin-a"><span class="pulse"></span><span class="dot">${TRUCK_SVG}</span></div>`);
+const startEl = () => el(html`<div class="pin pin-a"><span class="pulse"></span><span class="dot">${trusted(TRUCK_SVG)}</span></div>`);
 const stopEl = (kind: StopKind, text: string, final: boolean) =>
-  el(`<div class="pin pin-b ${final ? 'final' : kind}"><svg viewBox="0 0 32 42"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><b>${text}</b></div>`);
-const segEl = (type: Segment['type']) => el(`<div class="seg-pin ${type}">${type === 'stop' ? '' : type === 'reset' ? '10' : '34'}</div>`);
-const tsEl = (s: TruckStop) => el(`<div class="ts-pin ${brandKey(s)}">⛽</div>`);
-const wxEl = (p: WxPoint) => el(`<div class="wx-chip ${p.hazard ? 'hazard' : ''}"><span>${iconFor(p)}</span>${p.tempF}°</div>`);
+  el(html`<div class="pin pin-b ${final ? 'final' : kind}"><svg viewBox="0 0 32 42"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><b>${text}</b></div>`);
+const segEl = (type: Segment['type']) => el(html`<div class="seg-pin ${type}">${type === 'stop' ? '' : type === 'reset' ? '10' : '34'}</div>`);
+const tsEl = (s: TruckStop) => el(html`<div class="ts-pin ${brandKey(s)}">⛽</div>`);
+const wxEl = (p: WxPoint) => el(html`<div class="wx-chip ${p.hazard ? 'hazard' : ''}"><span>${iconFor(p)}</span>${p.tempF}°</div>`);
 
 const short = (p: Place) => p.label.replace(/\s*\([^)]*\)$/, '');
 /** "Dallas, TX": how brokers write a place. */
@@ -121,9 +124,9 @@ function boundsOf(pts: LL[]) {
 }
 
 /** Tooltip on hover (and tap): a small popup that follows a marker or a line. */
-function hoverTip(map: MLMap, target: HTMLElement, at: () => [number, number], html: () => string, offset: number) {
+function hoverTip(map: MLMap, target: HTMLElement, at: () => [number, number], content: () => SafeHtml, offset: number) {
   const p = new Popup({ closeButton: false, closeOnClick: true, className: 'map-tip', offset, maxWidth: '280px' });
-  const show = () => p.setLngLat(at()).setHTML(html()).addTo(map);
+  const show = () => p.setLngLat(at()).setHTML(content().value).addTo(map);
   const hide = () => p.remove();
   target.addEventListener('mouseenter', show);
   target.addEventListener('mouseleave', hide);
@@ -144,9 +147,9 @@ class MarkerGroup {
     this.list.push(m);
     return m;
   }
-  tip(m: Marker, html: () => string, offset: number) {
+  tip(m: Marker, content: () => SafeHtml, offset: number) {
     const ll = () => { const p = m.getLngLat(); return [p.lng, p.lat] as [number, number]; };
-    this.undo.push(hoverTip(this.map()!, m.getElement(), ll, html, offset));
+    this.undo.push(hoverTip(this.map()!, m.getElement(), ll, content, offset));
   }
   clear() { this.undo.forEach((f) => f()); this.undo = []; this.list.forEach((m) => m.remove()); this.list = []; }
 }
@@ -450,7 +453,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
       const a = i !== undefined ? routes[i] : undefined;
       if (!a) return;
       altTip.current ??= new Popup({ closeButton: false, closeOnClick: false, className: 'map-tip', offset: 12 });
-      altTip.current.setLngLat(e.lngLat).setHTML(`${Math.round(a.miles)} mi · ${fmtDur(a.truckMin)}`).addTo(map);
+      altTip.current.setLngLat(e.lngLat).setHTML(html`${Math.round(a.miles)} mi · ${fmtDur(a.truckMin)}`.value).addTo(map);
     };
     const onLeave = () => altTip.current?.remove();
     map.on('mousemove', 'alt-line', onMove);
@@ -490,13 +493,13 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
       for (const x of jams) {
         if (seen.has(x.traffic!)) continue;
         seen.add(x.traffic!);
-        const m = g.add(el(`<div class="rush-chip">🚦 ${x.traffic}</div>`), pointAtMiles(route, cum, x.milesFromStart + x.miles / 2), { z: 4, anchor: 'bottom' });
-        g.tip(m, () => `<b>🚦 ${t.rushSeg(x.traffic!)}</b><br>${formatTimeInTz(x.startMs, tz, locale)}–${formatTimeInTz(x.endMs, tz, locale)} ${formatDayInTz(x.startMs, tz, locale)}`, 30);
+        const m = g.add(el(html`<div class="rush-chip">🚦 ${x.traffic}</div>`), pointAtMiles(route, cum, x.milesFromStart + x.miles / 2), { z: 4, anchor: 'bottom' });
+        g.tip(m, () => html`<b>🚦 ${t.rushSeg(x.traffic!)}</b><br>${formatTimeInTz(x.startMs, tz, locale)}–${formatTimeInTz(x.endMs, tz, locale)} ${formatDayInTz(x.startMs, tz, locale)}`, 30);
       }
       for (const s of plan.segments) {
         if (s.type === 'drive' || s.type === 'work') continue;
         const m = g.add(segEl(s.type), pointAtMiles(route, cum, s.milesFromStart), { z: s.type === 'stop' ? 2 : 5 });
-        g.tip(m, () => `<b>${t.seg[s.type]}</b><br>${formatTimeInTz(s.startMs, tz, locale)} ${formatDayInTz(s.startMs, tz, locale)} · ${Math.round(s.milesFromStart)} mi`, 14);
+        g.tip(m, () => html`<b>${t.seg[s.type]}</b><br>${formatTimeInTz(s.startMs, tz, locale)} ${formatDayInTz(s.startMs, tz, locale)} · ${Math.round(s.milesFromStart)} mi`, 14);
       }
       plan.arrivals.forEach((a, i) => {
         const m = stopMarkers.current[i];
@@ -504,9 +507,9 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
         const at = () => { const p = m.getLngLat(); return [p.lng, p.lat] as [number, number]; };
         if (a.final) {
           etaPop = new Popup({ closeButton: false, closeOnClick: false, className: 'map-tip eta-tip', offset: 46 })
-            .setLngLat(at()).setHTML(`ETA ${formatInTz(a.arriveMs, tz, locale)}`).addTo(map);
+            .setLngLat(at()).setHTML(html`ETA ${formatInTz(a.arriveMs, tz, locale)}`.value).addTo(map);
         } else {
-          undo.push(hoverTip(map, m.getElement(), at, () => `<b>${a.label ?? ''}</b><br>${t.arrive} ${formatInTz(a.arriveMs, tz, locale)}<br>${t.depart} ${formatInTz(a.departMs!, tz, locale)}`, 44));
+          undo.push(hoverTip(map, m.getElement(), at, () => html`<b>${a.label ?? ''}</b><br>${t.arrive} ${formatInTz(a.arriveMs, tz, locale)}<br>${t.depart} ${formatInTz(a.departMs!, tz, locale)}`, 44));
         }
       });
     }
@@ -531,7 +534,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
         setTruckStops({ state: 'ok', list });
         for (const s of list) {
           const m = g.add(tsEl(s), [s.lat, s.lon], { z: 3 });
-          g.tip(m, () => `<b>${s.name}</b>${s.brand && s.brand !== s.name ? `<br>${s.brand}` : ''}<br>${tRef.current.miAway(Math.round(s.dist))}`, 14);
+          g.tip(m, () => html`<b>${s.name}</b>${s.brand && s.brand !== s.name ? html`<br>${s.brand}` : ''}<br>${tRef.current.miAway(Math.round(s.dist))}`, 14);
         }
       })
       .catch(() => { if (!ac.signal.aborted) setTruckStops({ state: 'fail', list: [] }); });
@@ -566,7 +569,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
           for (const [i, p] of points.entries()) {
             if (!p.hazard && i % every !== 0 && i !== points.length - 1) continue;
             const m = g.add(wxEl(p), [p.lat, p.lon], { z: p.hazard ? 2 : 1, anchor: 'bottom' });
-            g.tip(m, () => `<b>${iconFor(p)} ${tRef.current.wx[p.kind]}</b> · ${p.tempF}°F · ${p.windMph} mph<br>${formatInTz(p.atMs, tz, locale)} · ${Math.round(p.mile)} mi`, 30);
+            g.tip(m, () => html`<b>${iconFor(p)} ${tRef.current.wx[p.kind]}</b> · ${p.tempF}°F · ${p.windMph} mph<br>${formatInTz(p.atMs, tz, locale)} · ${Math.round(p.mile)} mi`, 30);
           }
         })
         .catch(() => { if (!ac.signal.aborted) setWx({ state: 'fail', points: [], alerts: [], beyond: false }); });
@@ -604,7 +607,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     setStops(stops.map((s, i) => ({ ...s, place: rev[i + 1] })));
   }
   function addStop() {
-    setStops((xs) => [...xs.slice(0, -1), { id: newStopId(), place: null, kind: 'pickup', dwellMin: 120 }, xs[xs.length - 1]]);
+    setStops((xs) => (xs.length >= MAX_STOPS ? xs : [...xs.slice(0, -1), { id: newStopId(), place: null, kind: 'pickup', dwellMin: 120 }, xs[xs.length - 1]]));
   }
   function removeStop(id: string) { setStops((xs) => (xs.length > 1 ? xs.filter((x) => x.id !== id) : xs)); }
   function patchStop(id: string, patch: Partial<RouteStop>) { setStops((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x))); }
