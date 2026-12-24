@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import { LngLatBounds, Marker, Popup, type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -20,6 +20,7 @@ import type { TrafficZone } from '@hos/engine';
 import { HUB_CITIES, SMALL_STATES, STATE_LABELS } from './states';
 import { cleanPlace, html, trusted, type SafeHtml } from './safe';
 import { ambiguous, meters, resolvePrecise } from './precise';
+import { LABELS_FROM, tweakStyle } from './mapStyle';
 import { hasWebGL, MAPTILER_KEY, satelliteSource, type MapLayer } from './satellite';
 import { MAP_MARKERS, validMarkers } from './mapMarkers';
 
@@ -63,24 +64,8 @@ function setupWorker() {
 /** Free vector street map (OpenStreetMap data, Google-Maps-like colours), no key. */
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 /** Where the map's own town labels take over from our big state + city labels. */
-const LABELS_FROM = 6.2;
 
 /** Make the downloaded style calmer and US-focused: flat (no relief), our own state + city labels when zoomed out. */
-function tweakStyle(_prev: StyleSpecification | undefined, next: StyleSpecification): StyleSpecification {
-  const layers = next.layers
-    .filter((l) => l.id !== 'natural_earth' && !l.id.startsWith('label_country') && l.id !== 'label_state')
-    .map((l): typeof l => {
-      if (l.id === 'label_city' || l.id === 'label_city_capital') return { ...l, minzoom: LABELS_FROM };
-      if (l.id === 'boundary_3' && l.type === 'line') {
-        // state lines from the map's own data (no extra download), solid and visible from the first zoom
-        const { minzoom: _m, ...rest } = l;
-        return { ...rest, paint: { 'line-color': 'rgba(90,100,120,.55)', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 7, 1.3, 11, 2] } };
-      }
-      return l;
-    });
-  return { ...next, projection: { type: 'mercator' }, layers };
-}
-
 /** If the vector map cannot load: a plain raster street map. */
 const FALLBACK_STYLE: StyleSpecification = {
   version: 8,
@@ -155,7 +140,7 @@ class MarkerGroup {
   clear() { this.undo.forEach((f) => f()); this.undo = []; this.list.forEach((m) => m.remove()); this.list = []; }
 }
 
-export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
+export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   tz: string; plan: MapPlan | null;
   /** A route said by voice: names to look up, n changes on every new phrase. */
   voiceRoute?: { from: string; to: string; n: number } | null;
@@ -354,7 +339,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
         'text-letter-spacing': 0.14, 'text-allow-overlap': true, 'text-ignore-placement': true,
       },
       paint: {
-        'text-color': 'rgba(110,118,135,.75)',
+        'text-color': 'rgba(112,118,128,.7)',
         'text-halo-color': 'rgba(255,255,255,.9)',
         'text-halo-width': 1.2,
         'text-opacity': ['interpolate', ['linear'], ['zoom'], LABELS_FROM - 0.4, 1, LABELS_FROM + 0.2, 0],
@@ -383,7 +368,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
         'symbol-sort-key': ['get', 'i'],
         'text-variable-anchor': ['right', 'left', 'top', 'bottom'], 'text-radial-offset': 0.6, 'text-padding': 2,
       },
-      paint: { 'text-color': '#263041', 'text-halo-color': 'rgba(255,255,255,.95)', 'text-halo-width': 1.6, 'text-opacity': cityFade },
+      paint: { 'text-color': '#3c4043', 'text-halo-color': 'rgba(255,255,255,.95)', 'text-halo-width': 1.6, 'text-opacity': cityFade },
     });
 
     setReady((n) => n + 1); // routes etc. draw into the fresh sources
@@ -883,7 +868,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
       {mapFail && <div className="mapFail" role="alert">{mapFail}</div>}
     </div>
   );
-}
+});
 
 
 function PlaceInput({ value, placeholder, onPick }: { value: Place | null; placeholder: string; onPick: (p: Place | null) => void }) {
