@@ -488,3 +488,48 @@ details.more>*:not(summary){margin:6px 0}
 @media (forced-colors:active){.statusPill,.segmented button.on{forced-color-adjust:none}}
 .refineNote{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text2);margin-left:auto}
 .refineNote .spin{width:12px;height:12px;border-width:1.5px}
+
+/* ---- three steps ---- */
+.step{padding:14px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:12px;position:relative}
+.step::before{content:"";position:absolute;left:-16px;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:transparent;transition:background-color .2s}
+.step.active::before,.step:focus-within::before{background:var(--accent)}
+.stepHead{display:flex;align-items:center;gap:10px;min-height:28px}
+.stepHead h2{font-size:16px}
+.stepNum{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:800;background:var(--field2);color:var(--text2)}
+.step.active .stepNum{background:var(--accent);color:var(--onAccent)}
+.stepNum.done{background:transparent;color:var(--good);border:1.5px solid var(--good)}
+.stepNum .ic{width:14px;height:14px;stroke-width:2.4}
+.stepLine{width:100%;justify-content:flex-start;gap:10px;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:10px 0;min-height:56px;text-align:left}
+.stepLine:hover{background:transparent}
+.stepLine:hover .stepTitle{color:var(--text)}
+.stepText{display:flex;flex-direction:column;min-width:0;flex:1}
+.stepTitle{font-size:12.5px;color:var(--text2);font-weight:600}
+.stepSum{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stepLine .chev{color:var(--text2)}
+.stepBody{display:flex;flex-direction:column;gap:12px}
+.stopBlock{display:flex;flex-direction:column;gap:6px}
+.stopHead{display:flex;align-items:center;gap:6px;min-height:32px}
+.kindTag{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;color:var(--text2)}
+.kindTag .ic{width:18px;height:18px;color:var(--accent)}
+.kindSel{position:relative;display:inline-flex;align-items:center}
+.kindSel select{appearance:none;-webkit-appearance:none;background:transparent;border:1px solid var(--border);border-radius:999px;color:var(--text);font:inherit;font-size:13px;font-weight:650;min-height:32px;padding:0 30px 0 12px;cursor:pointer}
+.kindSel.delivery select{background:var(--text);color:var(--bg);border-color:var(--text)}
+.kindSel.via select{color:var(--text2)}
+.kindSel .ic{position:absolute;right:9px;width:15px;height:15px;pointer-events:none}
+.kindSel.delivery .ic{color:var(--bg)}
+.stopHead .dwell{margin-left:auto;min-height:32px;height:32px;font-size:13px;width:auto;padding:0 8px}
+.stopHead .iconBtn.sm{margin-left:auto}
+.stopHead .dwell+.iconBtn.sm{margin-left:0}
+.stopInfo{display:flex;flex-wrap:wrap;gap:4px 10px;color:var(--text2);padding-left:2px}
+.stopInfo a{color:var(--routeText);text-decoration:none}
+.importBox{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.importBtn{min-height:48px;font-weight:650;border-style:dashed;border-color:var(--border2)}
+.importBtn .ic{color:var(--accent)}
+.importBox .small{text-align:center}
+.linkBtn{background:transparent;border:0;min-height:24px;padding:0;color:var(--routeText);font-size:13px;font-weight:600;text-decoration:underline;text-underline-offset:2px;margin-left:auto;flex:none}
+.linkBtn:hover{background:transparent;color:var(--text)}
+.verdict.big{font-size:20px;font-weight:750}
+.verdict.big .ic{width:24px;height:24px}
+.resLine{color:var(--text2);font-size:14px}
+.moreGroup{display:flex;flex-direction:column;gap:8px}
+details.params h3{margin-top:4px}

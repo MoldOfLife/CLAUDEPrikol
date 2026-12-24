@@ -1,10 +1,16 @@
 /** Route in the URL: #r=<base64url JSON>, so a link opens the same pickup / delivery plan. */
 import type { Place } from './geo';
 import { clampNum, cleanPlace } from './safe';
+import type { StopInfo } from './apptTime';
 
 /** pickup / delivery are On Duty work; via is a place on the way (a truck stop), no work. */
 export type StopKind = 'pickup' | 'delivery' | 'via';
-export interface RouteStop { id: string; place: Place | null; kind: StopKind; dwellMin: number }
+/** `info` comes from a rate confirmation: memory only, never stored or put into a link. */
+export interface RouteStop {
+  id: string; place: Place | null; kind: StopKind; dwellMin: number; info?: StopInfo;
+  /** an address from a document waiting for the normal search (memory only) */
+  draft?: { text: string; n: number };
+}
 export interface SharedRoute { start: Place | null; stops: RouteStop[] }
 
 const enc = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

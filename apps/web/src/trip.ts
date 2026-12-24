@@ -12,6 +12,7 @@ import { DEFAULT_TRUCK, type FailedSource, type MilesResult, type RouteSource, t
 import type { AlongStop } from './alongRoute';
 import type { WxAlert, WxPoint } from './weather';
 
+export interface LoadInfo { number?: string; brokerMiles?: number; broker?: string; phone?: string; email?: string; rate?: string }
 export interface MapPlan { segments: Segment[]; etaMs: number; miles: number; arrivals: Arrival[] }
 export type Load = 'idle' | 'loading' | 'ok' | 'fail';
 export type StopFilter = 'all' | 'ta' | 'pilot' | 'loves' | 'rest';
@@ -53,6 +54,8 @@ export interface TripState {
   playing: boolean;
   wx: { state: Load; points: WxPoint[]; alerts: WxAlert[]; beyond: boolean };
   toast: string | null;
+  /** load details from a rate confirmation (memory only) */
+  load: LoadInfo | null;
   /** how much of the map the panel covers (px), so routes are framed in the visible part */
   inset: { left: number; bottom: number };
 }
@@ -95,7 +98,7 @@ function createTrip(): TripState {
     showStops: ls.get<boolean>('stops.show') === true,
     stopFilter: FILTERS.includes(f as StopFilter) ? f as StopFilter : 'all',
     hi: null, focus: null, fit: 0, playing: false,
-    wx: { state: 'idle', points: [], alerts: [], beyond: false }, toast: null, inset: { left: 0, bottom: 0 },
+    wx: { state: 'idle', points: [], alerts: [], beyond: false }, toast: null, inset: { left: 0, bottom: 0 }, load: null,
   };
 }
 
@@ -107,7 +110,8 @@ export const trip = {
   set(patch: Partial<TripState> | ((s: TripState) => Partial<TripState>)) {
     const p = typeof patch === 'function' ? patch(state) : patch;
     const next = { ...state, ...p };
-    if (next.start !== state.start || next.stops !== state.stops) ls.set('route.v2', { start: next.start, stops: next.stops });
+    // document details (names, phones, times) stay in memory only
+    if (next.start !== state.start || next.stops !== state.stops) ls.set('route.v2', { start: next.start, stops: next.stops.map(({ info: _i, draft: _d, ...x }) => x) });
     if (next.truck !== state.truck) ls.set('truck.v1', next.truck);
     if (next.showStops !== state.showStops) ls.set('stops.show', next.showStops);
     if (next.stopFilter !== state.stopFilter) ls.set('stops.filter', next.stopFilter);
@@ -167,10 +171,15 @@ export function reverseRoute() {
   trip.set((s) => {
     const placed = [s.start, ...s.stops.map((x) => x.place)];
     const rev = [...placed].reverse();
-    return { start: rev[0], stops: s.stops.map((x, i) => ({ ...x, place: rev[i + 1] })) };
+    // document details travel with their place: [none for the truck, ...stops] reversed the same way
+    const infos = [undefined, ...s.stops.map((x) => x.info)].reverse();
+    return { start: rev[0], stops: s.stops.map((x, i) => ({ ...x, place: rev[i + 1], info: infos[i + 1] })) };
   });
 }
-export function clearRoute() {
-  trip.set({ start: null, stops: [{ id: newStopId(), place: null, kind: 'delivery', dwellMin: 0 }], plan: null, hi: null, playing: false });
+/** Empties the trip; returns a function that puts it back (the Undo button). */
+export function clearRoute(): () => void {
+  const { start, stops, load } = state;
+  trip.set({ start: null, stops: [{ id: newStopId(), place: null, kind: 'delivery', dwellMin: 0 }], plan: null, hi: null, playing: false, load: null });
+  return () => trip.set({ start, stops, load });
 }
 export const focusOn = (lat: number, lon: number, zoom = 13) => trip.set((s) => ({ focus: { lat, lon, zoom, n: (s.focus?.n ?? 0) + 1 } }));

@@ -285,7 +285,8 @@ export function satOverrides(layers: StyleLayer[]): [string, string, unknown][] 
       out.push([id, 'line-color', casing ? 'rgba(0,0,0,0)' : '#FFFFFF']);
       out.push([id, 'line-opacity', casing ? 0 : motorway ? fadeOut(5, 0.7, 12, 0.35) : fadeOut(8, 0.3, 12, 0.15)]);
     }
-    if (l.type === 'symbol' && l.layout && 'text-field' in l.layout) {
+    // road shields keep their own dark numbers on the sign
+    if (l.type === 'symbol' && l.layout && 'text-field' in l.layout && !/shield/.test(id)) {
       out.push([id, 'text-color', '#FFFFFF']);
       out.push([id, 'text-halo-color', 'rgba(0,0,0,.75)']);
     }

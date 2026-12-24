@@ -27,8 +27,11 @@ export function cityState(p: Place): string {
  * Address / city / coordinates input with live suggestions.
  * Arrow keys move, Enter picks, Escape closes. The list is a proper listbox for screen readers.
  */
-export function PlaceInput({ value, placeholder, label, onPick, onFocusField, onPreview }: {
+export function PlaceInput({ value, placeholder, label, onPick, onFocusField, onPreview, draft, inputId }: {
   value: Place | null; placeholder: string; label: string; onPick: (p: Place | null) => void; onFocusField?: (el: HTMLElement) => void;
+  /** an address from a document: searched like typed text + Enter, so the same strict check picks it or the user chooses */
+  draft?: { text: string; n: number } | null;
+  inputId?: string;
   /** the one confirmed answer at the top of the list while the user is still choosing (to get its route ready) */
   onPreview?: (p: Place | null) => void;
 }) {
@@ -45,6 +48,11 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
   const enterPending = useRef(false);
   const full = (p: Place) => (p.exact ? `${p.label}, ${p.sub}` : p.label + (p.sub ? `, ${p.sub.split(',')[0]}` : ''));
   useEffect(() => { setText(value ? full(value) : ''); }, [value]);
+  useEffect(() => {
+    if (!draft?.text || value) return;
+    typed.current = true; enterPending.current = true;
+    setText(draft.text);
+  }, [draft?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!typed.current) return;
@@ -119,7 +127,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
   const showList = open && (items.length > 0 || !!note);
   return (
     <div className="placeInput">
-      <input
+      <input id={inputId}
         value={text} placeholder={placeholder} aria-label={label} autoComplete="off" spellCheck={false} enterKeyHint="search"
         role="combobox" aria-expanded={showList} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={showList && items.length ? `${id}-o${hi}` : undefined}

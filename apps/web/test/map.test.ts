@@ -66,6 +66,7 @@ describe('satellite over the vector map', async () => {
     { id: 'road_minor', type: 'line', 'source-layer': 'transportation' },
     { id: 'road_trunk_primary', type: 'line', 'source-layer': 'transportation' },
     { id: 'highway-name-minor', type: 'symbol', 'source-layer': 'transportation_name', layout: { 'text-field': 'x' } },
+    { id: 'highway-shield-us-interstate', type: 'symbol', 'source-layer': 'transportation_name', layout: { 'text-field': 'x' } },
   ];
   it('close up there are no road lines over the photo, names stay', () => {
     const o = satOverrides(layers);
@@ -73,6 +74,7 @@ describe('satellite over the vector map', async () => {
       for (const [id, prop, v] of o) if (prop === 'line-opacity' && id.startsWith('road_')) expect(at(v, z)).toBeCloseTo(0, 9);
     }
     expect(o.find(([id, p]) => id === 'highway-name-minor' && p === 'text-color')?.[2]).toBe('#FFFFFF');
+    expect(o.find(([id]) => id === 'highway-shield-us-interstate')).toBeUndefined(); // numbers stay readable on the sign
     // far away the interstates are still a thin light line
     expect(at(o.find(([id, p]) => id === 'road_motorway' && p === 'line-opacity')![2], 6)).toBeGreaterThan(0.3);
   });
