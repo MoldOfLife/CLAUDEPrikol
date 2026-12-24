@@ -19,6 +19,8 @@ import { placeToEnglish } from './ruPlaces';
 import type { TrafficZone } from '@hos/engine';
 import { HUB_CITIES, SMALL_STATES, STATE_LABELS } from './states';
 import { cleanPlace, html, trusted, type SafeHtml } from './safe';
+import { hasWebGL, MAPTILER_KEY, satelliteSource, type MapLayer } from './satellite';
+import { MAP_MARKERS, validMarkers } from './mapMarkers';
 
 const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 49.4]]; // [lon, lat]
 /** The map never leaves the USA: panning stops a little past the borders. */
@@ -177,12 +179,18 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   const focusing = () => Date.now() - focusAt.current < 20_000;
   const [ready, setReady] = useState(0); // bumps every time the style (re)loads
   const styleOk = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [layer, setLayer] = useState<MapLayer>(() => (store.get<string>('map.layer') === 'satellite' ? 'satellite' : 'scheme'));
+  const layerRef = useRef(layer);
+  layerRef.current = layer;
+  /** Why the map cannot be shown (no WebGL, no network), instead of a blank box. */
+  const [mapFail, setMapFail] = useState<string | null>(null);
 
   /** Keep the route out from under the floating card: beside it on wide maps, below it on narrow ones. */
   function fitPad() {
-    const map = mapRef.current!;
+    const map = mapRef.current;
     const r = cardRef.current?.getBoundingClientRect();
-    if (!r) return { top: 60, bottom: 60, left: 60, right: 60 };
+    if (!map || !r) return { top: 60, bottom: 60, left: 60, right: 60 };
     return map.getContainer().clientWidth >= 760
       ? { top: 50, bottom: 50, left: r.width + 50, right: 70 }
       : { top: r.height + 30, bottom: 30, left: 30, right: 50 };
@@ -209,14 +217,21 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
 
   // ---- map, once ----
   useEffect(() => {
+    if (!hasWebGL()) { setMapFail(tRef.current.noWebGL); return; }
     setupWorker();
-    const map = new maplibregl.Map({
+    let map: MLMap;
+    try {
+      map = new maplibregl.Map({
       container: boxRef.current!,
       style: STYLE_URL, transformStyle: tweakStyle,
       bounds: LOWER48, fitBoundsOptions: { padding: 30 },
       maxBounds: US_MAX, minZoom: 3.2, maxZoom: 18.5, maxPitch: 0,
       attributionControl: false, renderWorldCopies: false, fadeDuration: 0, maxTileCacheSize: 400,
     });
+    } catch {
+      setMapFail(tRef.current.noWebGL);
+      return;
+    }
     // A truck map does not need to turn or tilt: no accidental rotation on the trackpad or with two fingers.
     map.dragRotate.disable();
     map.keyboard.disableRotation();
@@ -225,6 +240,11 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     map.scrollZoom.setWheelZoomRate(1 / 320);
     map.scrollZoom.setZoomRate(1 / 90);
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    // "my location": the browser asks for permission only when this button is pressed; the position is
+    // only drawn on the map, never stored or sent anywhere by this app
+    map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true, timeout: 10_000 }, trackUserLocation: false, fitBoundsOptions: { maxZoom: 13 } }), 'bottom-right');
+    if (rootRef.current) map.addControl(new maplibregl.FullscreenControl({ container: rootRef.current }), 'bottom-right');
+    map.addControl(new maplibregl.ScaleControl({ unit: 'imperial', maxWidth: 110 }), 'bottom-left');
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: ATTR }), 'bottom-right');
     map.once('load', () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
     mapRef.current = map;
@@ -234,7 +254,26 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     map.on('style.load', () => { styleOk.current = true; setReady((n) => n + 1); });
     // vector map did not come up (service down): switch to the plain raster street map
     const fallbackT = window.setTimeout(() => { if (!styleOk.current) map.setStyle(FALLBACK_STYLE, { diff: false, transformStyle: undefined }); }, 9000);
-    map.once('style.load', () => window.clearTimeout(fallbackT));
+    // nothing at all after 20 s: say so instead of an empty grey box
+    const offlineT = window.setTimeout(() => { if (!styleOk.current) setMapFail(tRef.current.mapOffline); }, 20_000);
+    map.once('style.load', () => { window.clearTimeout(fallbackT); window.clearTimeout(offlineT); setMapFail(null); });
+
+    // your fixed markers (src/mapMarkers.ts): text goes in as text, never as HTML
+    for (const mk of validMarkers(MAP_MARKERS)) {
+      const pin = document.createElement('button');
+      pin.type = 'button';
+      pin.className = `user-pin${mk.example ? ' example' : ''}`;
+      pin.setAttribute('aria-label', mk.title);
+      const box = document.createElement('div');
+      const b = document.createElement('b');
+      b.textContent = mk.title;
+      box.append(b);
+      if (mk.note) { const sp = document.createElement('span'); sp.textContent = mk.note; box.append(document.createElement('br'), sp); }
+      const pop = new Popup({ closeButton: false, offset: 14, className: 'map-tip', maxWidth: '260px' }).setDOMContent(box);
+      new Marker({ element: pin }).setLngLat([mk.lon, mk.lat]).setPopup(pop).addTo(map);
+      pin.addEventListener('mouseenter', () => { if (!pop.isOpen()) pin.click(); });
+      pin.addEventListener('mouseleave', () => { if (pop.isOpen()) pin.click(); });
+    }
 
     // alternative routes: highlight, pick on click (handlers live on the map, layers come and go with the style)
     let hovered: number | null = null;
@@ -266,6 +305,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
 
 
     return () => {
+      window.clearTimeout(fallbackT); window.clearTimeout(offlineT);
       flowRef.current?.destroy(); flowRef.current = null;
       Object.values(groups).forEach((g) => g.clear());
       map.remove(); mapRef.current = null;
@@ -277,6 +317,12 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleOk.current) return;
+    if (!map.getSource('sat')) {
+      // satellite under the map's own roads / names (a "hybrid" view), shown only in satellite mode
+      const firstSymbol = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      map.addSource('sat', satelliteSource());
+      map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: layerRef.current === 'satellite' ? 'visible' : 'none' }, paint: { 'raster-fade-duration': 150 } }, firstSymbol);
+    }
     if (map.getSource('route-main')) return;
     // routes: alternatives under the main one
     map.addSource('route-alts', { type: 'geojson', data: EMPTY });
@@ -339,13 +385,21 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
+  // ---- satellite / scheme ----
+  useEffect(() => {
+    store.set('map.layer', layer);
+    const map = mapRef.current;
+    if (map?.getLayer('sat')) map.setLayoutProperty('sat', 'visibility', layer === 'satellite' ? 'visible' : 'none');
+  }, [layer, ready]);
+
   const [toast, setToast] = useState<string | null>(null);
   const toastT = useRef<number>();
   function flash(text: string) { setToast(text); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(null), 2600); }
 
   // ---- pins: truck + every stop ----
   useEffect(() => {
-    const map = mapRef.current!;
+    const map = mapRef.current;
+    if (!map) return;
     const g = groups.pins;
     g.clear();
     stopMarkers.current = [];
@@ -409,7 +463,8 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   // ---- draw routes ----
   const altTip = useRef<Popup | null>(null);
   useEffect(() => {
-    const map = mapRef.current!;
+    const map = mapRef.current;
+    if (!map) return;
     const alts = map.getSource('route-alts') as GeoJSONSource | undefined;
     const main = map.getSource('route-main') as GeoJSONSource | undefined;
     if (!alts || !main) return;
@@ -462,7 +517,8 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   useEffect(() => {
     const g = groups.plan;
     g.clear();
-    const map = mapRef.current!;
+    const map = mapRef.current;
+    if (!map) return;
     const undo: (() => void)[] = [];
     let etaPop: Popup | null = null;
     const rushSrc = map.getSource('rush') as GeoJSONSource | undefined;
@@ -605,7 +661,8 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
     mapRef.current?.fitBounds(LOWER48, { padding: fitPad(), duration: 1200 });
   }
   function recenter() {
-    const map = mapRef.current!;
+    const map = mapRef.current;
+    if (!map) return;
     if (route) map.fitBounds(boundsOf(route.coords), { padding: fitPad(), duration: 1200 });
     else map.fitBounds(LOWER48, { padding: fitPad(), duration: 1200 });
   }
@@ -629,7 +686,7 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
   const hazards = wx.points.filter((p) => p.hazard);
 
   return (
-    <div className="routeMap" data-theme="light">
+    <div className="routeMap" data-theme="light" data-layer={layer} ref={rootRef}>
       <div ref={boxRef} className="mapBox" />
 
       <div className="mapCard" ref={cardRef}>
@@ -776,12 +833,25 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
       </div>
 
       <div className="mapTools">
+        <button
+          className={`iconBtn layerBtn ${layer === 'satellite' ? 'on' : ''}`}
+          onClick={() => setLayer(layer === 'satellite' ? 'scheme' : 'satellite')}
+          aria-pressed={layer === 'satellite'}
+          title={layer === 'satellite' ? t.layerScheme : `${t.layerSatellite}${MAPTILER_KEY ? '' : ` · ${t.satNoKey}`}`}
+          aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}
+        >
+          {layer === 'satellite'
+            ? <svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5z" /><path d="M9 4v13M15 6.5v13" /></svg>
+            : <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17" /></svg>}
+          <span className="layerLbl">{layer === 'satellite' ? t.layerSchemeShort : t.layerSatShort}</span>
+        </button>
         <button className="iconBtn" onClick={recenter} title={t.fitTitle} aria-label={t.fitTitle}>
           <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
         </button>
       </div>
 
       {toast && <div className="mapToast">{toast}</div>}
+      {mapFail && <div className="mapFail" role="alert">{mapFail}</div>}
     </div>
   );
 }

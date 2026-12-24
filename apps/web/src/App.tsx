@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeEta, formatHHMM, formatInTz, formatTimeInTz, formatDayInTz, parseHHMM,
   NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type TrafficZone, type WorkStop,
 } from '@hos/engine';
 import { loadSaved, newId, persistSaved, type SavedEta } from './saved';
-import { RouteMap, type MapPlan } from './RouteMap';
+import type { MapPlan } from './RouteMap';
+// The map (and its 1 MB library) loads after the form is already on screen.
+const RouteMap = lazy(() => import('./RouteMap').then((m) => ({ default: m.RouteMap })));
 import { BrokerSheet } from './Broker';
 import { VoiceInput } from './Voice';
 import type { VoiceResult } from './voiceParse';
@@ -357,7 +359,9 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       )}
     </div>
     <aside className="mapSide">
-      <RouteMap tz={tz.iana} plan={mapPlan} onRoute={onRoute} voiceRoute={voiceRoute} />
+      <Suspense fallback={<div className="mapLoading" aria-busy="true" />}>
+        <RouteMap tz={tz.iana} plan={mapPlan} onRoute={onRoute} voiceRoute={voiceRoute} />
+      </Suspense>
     </aside>
     </div>
   );
