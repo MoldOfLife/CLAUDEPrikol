@@ -833,21 +833,24 @@ export function RouteMap({ tz, plan, onRoute, voiceRoute }: {
       </div>
 
       <div className="mapTools">
-        <button
-          className={`iconBtn layerBtn ${layer === 'satellite' ? 'on' : ''}`}
-          onClick={() => setLayer(layer === 'satellite' ? 'scheme' : 'satellite')}
-          aria-pressed={layer === 'satellite'}
-          title={layer === 'satellite' ? t.layerScheme : `${t.layerSatellite}${MAPTILER_KEY ? '' : ` · ${t.satNoKey}`}`}
-          aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}
-        >
-          {layer === 'satellite'
-            ? <svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5z" /><path d="M9 4v13M15 6.5v13" /></svg>
-            : <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17" /></svg>}
-          <span className="layerLbl">{layer === 'satellite' ? t.layerSchemeShort : t.layerSatShort}</span>
-        </button>
         <button className="iconBtn" onClick={recenter} title={t.fitTitle} aria-label={t.fitTitle}>
           <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
         </button>
+      </div>
+
+      <div className="layerTool">
+          <button
+            className={`iconBtn layerBtn ${layer === 'satellite' ? 'on' : ''}`}
+            onClick={() => setLayer(layer === 'satellite' ? 'scheme' : 'satellite')}
+            aria-pressed={layer === 'satellite'}
+            title={layer === 'satellite' ? t.layerScheme : `${t.layerSatellite}${MAPTILER_KEY ? '' : ` · ${t.satNoKey}`}`}
+            aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}
+          >
+            {layer === 'satellite'
+              ? <svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5z" /><path d="M9 4v13M15 6.5v13" /></svg>
+              : <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17" /></svg>}
+            <span className="layerLbl">{layer === 'satellite' ? t.layerSchemeShort : t.layerSatShort}</span>
+          </button>
       </div>
 
       {toast && <div className="mapToast">{toast}</div>}

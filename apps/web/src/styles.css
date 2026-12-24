@@ -127,7 +127,7 @@ button.ghost{min-height:44px;background:transparent}
 /* ---- map ---- */
 .routeMap{position:absolute;inset:0;overflow:hidden;background:#0b0e12}
 .routeMap[data-theme=light]{background:#e9edf2}
-.mapBox{position:absolute;inset:0}
+.routeMap .mapBox{position:absolute;inset:0} /* beats .maplibregl-map{position:relative}, whatever order the CSS files load in */
 @keyframes drawRoute{to{stroke-dashoffset:0}}
 
 .pin-a{position:relative;width:40px;height:40px}
@@ -452,7 +452,7 @@ button.ghost{min-height:44px;background:transparent}
 .sugg .exactTag{font-style:normal;margin-left:6px;font-size:11px;color:#2fbf71;font-weight:800}
 
 /* ---- satellite / scheme toggle, user markers, map problems ---- */
-.mapTools .layerBtn{width:auto;min-width:40px;padding:0 10px;gap:6px;display:flex;align-items:center}
+.layerTool .layerBtn{width:auto;min-width:40px;padding:0 10px;gap:6px;display:flex;align-items:center}
 .layerLbl{font-size:12px;font-weight:700;color:var(--text)}
 .mapTools .iconBtn:focus-visible,.user-pin:focus-visible,.maplibregl-ctrl button:focus-visible{outline:2px solid #ffa31a;outline-offset:2px}
 .user-pin{width:18px;height:18px;min-height:0;padding:0;border-radius:50%;background:#7c4dff;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer}
@@ -460,3 +460,7 @@ button.ghost{min-height:44px;background:transparent}
 .mapFail{position:absolute;inset:auto 16px 16px 16px;z-index:1001;background:#1a1f26;color:var(--text);border:1px solid #ff6b70;border-radius:14px;padding:14px 16px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .maplibregl-ctrl-scale{border-color:#5f6b7d;color:#263041;background:rgba(255,255,255,.8)}
 .mapLoading{position:absolute;inset:0;background:#eef0f2}
+.layerTool{position:absolute;left:14px;bottom:44px;z-index:1000}
+.layerTool .layerBtn{height:40px;background:#1a1f26;border:1px solid #2c3440;box-shadow:0 4px 18px rgba(0,0,0,.35)}
+.layerTool .layerBtn.on{border-color:#3b8bff}
+@media (max-width:979px){.layerTool{bottom:40px;left:10px}}

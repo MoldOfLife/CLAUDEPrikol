@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { cleanPlace, cleanText, esc, html, trusted } from '../src/safe';
 import { cleanStop, MAX_STOPS } from '../src/share';
 // @ts-ignore plain JS modules
-import censusHandler, { censusLookup, makeLimiter, validAddress } from '../../../api/census.mjs';
+import censusHandler, { censusLookup, clientKey, makeLimiter, validAddress } from '../../../api/census.mjs';
 // @ts-ignore plain JS modules
 import { CSP, HTTPS_ONLY, SECURITY_HEADERS } from '../../../security/headers.mjs';
 
@@ -87,11 +87,19 @@ describe('/api/census proxy', () => {
     expect(lim('other', 3)).toBe(true);
     expect(lim('ip', 2000)).toBe(true);
   });
-  const call = async (method: string, url: string, ip = '10.0.0.1') => {
+  const call = async (method: string, url: string, ip = '10.0.0.1', headers: Record<string, string> = {}) => {
     const res = { statusCode: 0, headers: {} as Record<string, string>, body: '', setHeader(k: string, v: string) { this.headers[k.toLowerCase()] = v; }, end(b: string) { this.body = b; } };
-    await censusHandler({ method, url, headers: { 'x-forwarded-for': ip }, socket: {} }, res);
+    await censusHandler({ method, url, headers, socket: { remoteAddress: ip } }, res);
     return res;
   };
+  it('handler: refuses calls made by other websites', async () => {
+    expect((await call('GET', '/api/census?a=1 Main St', '10.0.0.3', { 'sec-fetch-site': 'cross-site' })).statusCode).toBe(403);
+  });
+  it('rate-limit key cannot be spoofed with forwarding headers outside Vercel', () => {
+    const req = { headers: { 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '5.6.7.8' }, socket: { remoteAddress: '9.9.9.9' } };
+    expect(clientKey(req, false)).toBe('9.9.9.9');
+    expect(clientKey(req, true)).toBe('5.6.7.8');
+  });
   it('handler: only GET, bad input 400 without details, nosniff', async () => {
     expect((await call('POST', '/api/census?a=1 Main St')).statusCode).toBe(405);
     const r = await call('GET', '/api/census?a=%3Cscript%3E', '10.0.0.2');
@@ -101,7 +109,7 @@ describe('/api/census proxy', () => {
   });
   it('handler: rate limits one client', async () => {
     let last = 0;
-    for (let i = 0; i < 31; i++) last = (await call('GET', '/api/census?a=x', '10.9.9.9')).statusCode;
+    for (let i = 0; i < 31; i++) last = (await call('GET', '/api/census?a=x', '10.9.9.9', { 'x-forwarded-for': `1.1.1.${i}` })).statusCode;
     expect(last).toBe(429);
   });
 });

@@ -51,10 +51,16 @@ export async function censusLookup(address, fetchImpl = fetch) {
 
 const limit = makeLimiter();
 
-/** Client address for the rate limit: the first X-Forwarded-For hop (set by Vercel) or the socket. */
-function clientKey(/** @type {any} */ req) {
-  const fwd = String(req.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim();
-  return fwd || req.socket?.remoteAddress || 'unknown';
+/**
+ * Client address for the rate limit. Forwarding headers can be typed by anyone, so they are trusted only
+ * on Vercel, whose edge sets x-real-ip itself; on a local server the socket address is used.
+ */
+export function clientKey(/** @type {any} */ req, onVercel = !!process.env.VERCEL) {
+  if (onVercel) {
+    const real = String(req.headers?.['x-real-ip'] ?? '').trim();
+    if (real) return real;
+  }
+  return req.socket?.remoteAddress || 'unknown';
 }
 
 function send(/** @type {any} */ res, /** @type {number} */ status, /** @type {unknown} */ body, cache = 'no-store') {
@@ -68,6 +74,8 @@ function send(/** @type {any} */ res, /** @type {number} */ status, /** @type {u
 /** Node / Vercel handler: (req, res). */
 export default async function handler(/** @type {any} */ req, /** @type {any} */ res) {
   if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { error: 'method' }); }
+  // browsers mark requests from other websites: this endpoint is only for our own page
+  if (req.headers?.['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'origin' });
   if (!limit(clientKey(req))) { res.setHeader('Retry-After', '60'); return send(res, 429, { error: 'rate' }); }
   const q = new URL(req.url ?? '', 'http://x').searchParams.get('a');
   const address = validAddress(q);
