@@ -104,6 +104,14 @@ export const trip = {
   subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; },
 };
 
+// a route link pasted into a tab where the app is already open
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => {
+    const link = takeLinkRoute();
+    if (link) trip.set({ start: link.start, stops: link.stops, sel: 0, fit: state.fit + 1 });
+  });
+}
+
 export function useTrip<T>(pick: (s: TripState) => T): T {
   return useSyncExternalStore(trip.subscribe, () => pick(state), () => pick(state));
 }

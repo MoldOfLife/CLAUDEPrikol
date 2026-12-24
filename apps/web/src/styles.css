@@ -49,13 +49,14 @@ button.big{min-height:52px;font-size:16px;width:100%}
 .textBtn .ic{color:var(--text2)}
 .textBtn.quiet{color:var(--text2);font-weight:500}
 .textBtn:hover{background:var(--field)}
-.chipBtn{min-height:40px;padding:0 12px;border-radius:99px;font-size:14px;font-weight:600;background:var(--field)}
+.chipBtn{min-height:40px;padding:0 10px;gap:6px;border-radius:99px;font-size:13.5px;font-weight:600;background:var(--field)}
+.phead .iconBtn{width:40px}
 .chipBtn.on{border-color:var(--text2)}
 .count{background:var(--border2);color:var(--text);border-radius:99px;padding:0 7px;font-size:12px;line-height:20px;min-width:20px;text-align:center}
 
 /* ---- layout ---- */
 .shell{position:fixed;inset:0;overflow:hidden;overflow:clip;background:var(--bg)}
-.mapArea{position:absolute;inset:0}
+.mapArea{position:absolute;inset:0;z-index:0}
 .panel{position:absolute;z-index:10;display:flex;flex-direction:column;background:var(--panel);border-color:var(--border);border-style:solid;border-width:0}
 .shell.wide .panel{left:0;top:0;bottom:0;width:var(--panelW);border-right-width:1px}
 .shell.wide .panel[hidden]{display:none}
@@ -84,7 +85,8 @@ button.big{min-height:52px;font-size:16px;width:100%}
 .shell.narrow .phead{padding-top:4px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
 .brand img{border-radius:7px;flex:none}
-.brand div{display:flex;flex-direction:column;line-height:1.15}
+.brand div{display:flex;flex-direction:column;line-height:1.15;min-width:0;overflow:hidden}
+.brand b,.brand span{white-space:nowrap}
 .brand b{font-size:15px}
 .brand span{font-size:12.5px;color:var(--text2)}
 .headBtns{display:flex;align-items:center;gap:4px}

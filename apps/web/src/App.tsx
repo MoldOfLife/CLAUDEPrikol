@@ -298,13 +298,6 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   return (
     <div className={`shell ${wide ? 'wide' : 'narrow'} ${open || !wide ? 'panelOpen' : 'panelClosed'}`}>
-      <main className="mapArea" aria-label="Map">
-        <Suspense fallback={<div className="mapLoading" aria-busy="true"><TruckSide className="loading" /></div>}>
-          <MapView />
-        </Suspense>
-        {!online && <div className="offline" role="status"><Icon name="offline" />{t.offlineBanner}</div>}
-      </main>
-
       {wide && !open && (
         <button className="panelOpenBtn" onClick={() => setOpen(true)} aria-label={t.showPanel} title={t.showPanel}>
           <Icon name="panel" /><span>HOS ETA</span>{eta && <b className="num">{splitZone(eta)[0]} <small>{splitZone(eta)[1]}</small></b>}
@@ -409,6 +402,14 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         {wide && footer}
       </aside>
       {!wide && footer}
+
+      {/* after the panel in the page order, so Tab reaches the form first; it is drawn underneath */}
+      <main className="mapArea" aria-label="Map">
+        <Suspense fallback={<div className="mapLoading" aria-busy="true"><TruckSide className="loading" /></div>}>
+          <MapView />
+        </Suspense>
+        {!online && <div className="offline" role="status"><Icon name="offline" />{t.offlineBanner}</div>}
+      </main>
 
       {saveSheet && calc && (
         <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />

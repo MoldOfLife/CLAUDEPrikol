@@ -33,7 +33,7 @@ export function ResultView({ r, tzIana, resting, updating, onBroker }: {
       <div className="etaHead">
         <h2 id="h-eta" className="visually-hidden">{t.resultTitle}</h2>
         <div className="etaBig num" aria-live="polite" aria-atomic="true">
-          <span className="etaLbl">ETA</span>
+          <span className="etaLbl" aria-hidden="true">ETA</span>
           {splitZone(formatInTz(r.etaMs, tzIana, locale))[0]}
           <span className="tzTag">{splitZone(formatInTz(r.etaMs, tzIana, locale))[1]}</span>
         </div>
