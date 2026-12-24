@@ -8,8 +8,6 @@ import type { MapPlan } from './RouteMap';
 // The map (and its 1 MB library) loads after the form is already on screen.
 const RouteMap = lazy(() => import('./RouteMap').then((m) => ({ default: m.RouteMap })));
 import { BrokerSheet } from './Broker';
-import { VoiceInput } from './Voice';
-import type { VoiceResult } from './voiceParse';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
 import { TRUCK_MPH, type Route } from './geo';
 import { DICTS, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
@@ -65,22 +63,6 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [places, setPlaces] = useState({ from: '', to: '' });
   const [broker, setBroker] = useState(false);
   const [zones, setZones] = useState<TrafficZone[]>([]);
-  const [voiceRoute, setVoiceRoute] = useState<{ from: string; to: string; n: number } | null>(null);
-  /** Voice / typed phrase: fill the status, hours and (through the map) the route. */
-  function onVoice(r: VoiceResult) {
-    const hm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
-    if (r.status) { setStatusRaw(r.status); ls.set('status', r.status); }
-    if (r.restMin !== undefined) setRestMin(Math.min(r.restMin, r.status === 'sleeper' ? 600 : 34 * 60));
-    setVals((p) => ({
-      ...p,
-      ...(r.driveMin !== undefined ? { drive: hm(r.driveMin) } : {}),
-      ...(r.cycleMin !== undefined ? { cycle: hm(r.cycleMin) } : {}),
-      ...(r.miles !== undefined && !(r.from && r.to) ? { miles: String(r.miles) } : {}),
-    }));
-    if (r.miles !== undefined && !(r.from && r.to)) setRouteLabel('');
-    if (r.from && r.to) setVoiceRoute((v) => ({ from: r.from!, to: r.to!, n: (v?.n ?? 0) + 1 }));
-    setCalc(null); setMsg(null);
-  }
   const [rush, setRushRaw] = useState(() => ls.get('rush', '1') === '1');
   const setRush = (v: boolean) => { setRushRaw(v); ls.set('rush', v ? '1' : '0'); setCalc(null); };
   const [status, setStatusRaw] = useState<DriverStatus>(() => (ls.get('status', 'drive') as DriverStatus));
@@ -225,63 +207,58 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   return (
     <div className="shell">
     <div className="app">
-      <header>
-        <div>
-          <div className="small">{tz.label === 'Las Vegas' ? 'Las Vegas' : `Las Vegas ${tz.label}`} · {tz.name}</div>
-          <div className="clock">{formatTimeInTz(now, tz.iana, locale)}</div>
-          <div className="small">{formatDayInTz(now, tz.iana, locale)}</div>
+      <header className="top">
+        <div className="brand">
+          <img src="/icon-192.png" alt="" />
+          <div>
+            <b>HOS ETA</b>
+            <span className="small">{formatTimeInTz(now, tz.iana, locale)} · {formatDayInTz(now, tz.iana, locale)}</span>
+          </div>
         </div>
         <div className="headRight">
           <div className="langs" role="group" aria-label="Language">
             {LANGS.map((l) => (
-              <button key={l.id} className={l.id === lang ? 'on' : ''} onClick={() => setLang(l.id)}>{l.label}</button>
+              <button key={l.id} className={l.id === lang ? 'on' : ''} onClick={() => setLang(l.id)} aria-pressed={l.id === lang}>{l.label}</button>
             ))}
           </div>
-          <button className="ghost" onClick={refresh}>{t.refresh}</button>
+          <button className="iconBtn" onClick={refresh} title={t.refresh} aria-label={t.refresh}>
+            <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
+          </button>
         </div>
       </header>
 
-      <div className="seg tzbar" role="tablist" aria-label={t.tzAria}>
-        {TIMEZONES.map((z) => (
-          <button key={z.id} className={z.id === tz.id ? 'on' : ''} onClick={() => pickTz(z.id)}>
-            {z.label}<small>{z.name}</small>
-          </button>
-        ))}
+      <div className="tzRow">
+        <span className="small">{t.tzAria}</span>
+        <div className="segmented" role="radiogroup" aria-label={t.tzAria}>
+          {TIMEZONES.map((z) => (
+            <button key={z.id} role="radio" aria-checked={z.id === tz.id} className={z.id === tz.id ? 'on' : ''} onClick={() => pickTz(z.id)} title={z.name}>
+              {z.label === 'Las Vegas' ? 'PT' : z.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="tabs">
-        <button className={tab === 'calc' ? 'on' : ''} onClick={() => setTab('calc')}>{t.tabCalc}</button>
-        <button className={tab === 'saved' ? 'on' : ''} onClick={() => setTab('saved')}>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'calc'} className={tab === 'calc' ? 'on' : ''} onClick={() => setTab('calc')}>{t.tabCalc}</button>
+        <button role="tab" aria-selected={tab === 'saved'} className={tab === 'saved' ? 'on' : ''} onClick={() => setTab('saved')}>
           {t.tabSaved}{saved.length > 0 && <span className="count">{saved.length}</span>}
         </button>
       </div>
 
       {tab === 'calc' ? (
         <>
-          {msg && <div className="note">{msg}</div>}
-          <VoiceInput onResult={onVoice} />
+          {msg && <div className="note" role="alert">{msg}</div>}
 
-          <section className="fieldsRow">
-            <div className="grid">
-              <div key={milesFlash} className={`milesWrap ${milesFlash ? 'flash' : ''}`}>
-                {field('miles', t.milesLeft, '0', { hint: routeLabel ? ` mi · ${routeLabel}` : ' mi', num: true })}
-              </div>
+          <section className="card">
+            <div className="cardTitle">{t.tripTitle}</div>
+            <div key={milesFlash} className={`milesWrap ${milesFlash ? 'flash' : ''}`}>
+              {field('miles', t.milesLeft, '0', { hint: ' mi', num: true })}
             </div>
-            <div className={`fabwrap ${calc ? 'ready' : 'idle'}`}>
-              <button className={`fab ${fabAnim}`} onClick={onFab} aria-label={t.saveAria}>
-                <span className="ring" />
-                <img src="/fab.jpg" alt="" draggable={false} />
-                <span className="badge">
-                  {fabAnim === 'saved'
-                    ? <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                    : <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>}
-                </span>
-              </button>
-            </div>
+            <div className="small">{routeLabel ? `${t.fromMap}: ${routeLabel}` : t.routeHint}</div>
           </section>
 
-          <section className="statusSect">
-            <div className="small sectTitle">{t.statusTitle}</div>
+          <section className="card statusSect">
+            <div className="cardTitle">{t.statusTitle}</div>
             <StatusPicker value={status} onChange={setStatus} />
             <div key={status} className="statusPanel">
               {status === 'drive' ? (
@@ -300,11 +277,15 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             </div>
           </section>
 
-          <section>
-            <div className="seg">
+          <details className="card more">
+            <summary>
+              <span className="cardTitle">{t.moreSettings}</span>
+              <span className="small">{mode === 'hurry' ? 'Hurry' : 'Normal'} · {speed.trim() || SPEED_PROFILES[mode]} mph{rush ? ' · 🚦' : ''}</span>
+            </summary>
+            <div className="segmented wide">
               {(['hurry', 'normal'] as Mode[]).map((m) => (
-                <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
-                  {m === 'hurry' ? 'Hurry' : 'Normal'}<small>{SPEED_PROFILES[m]} mph</small>
+                <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} aria-pressed={mode === m}>
+                  {m === 'hurry' ? 'Hurry' : 'Normal'} · {SPEED_PROFILES[m]} mph
                 </button>
               ))}
             </div>
@@ -313,7 +294,6 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               <input inputMode="decimal" placeholder={String(SPEED_PROFILES[mode])} value={speed} onChange={(e) => setSpeed(e.target.value)} />
             </label>
             <button className={`switchRow ${rush ? 'on' : ''}`} onClick={() => setRush(!rush)} role="switch" aria-checked={rush}>
-              <span className="swIco">🚦</span>
               <span className="swText"><b>{t.rushToggle}</b><small>{t.rushHint}</small></span>
               <span className="sw"><i /></span>
             </button>
@@ -325,7 +305,7 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                   <input inputMode="numeric" value={stopMin} onChange={(e) => setStopMin(e.target.value)} /></label>
               </div>
             )}
-          </section>
+          </details>
 
           {calc && <Result r={calc.r} tz={tz.iana} resting={calc.resting} onBroker={() => setBroker(true)} />}
         </>
@@ -335,7 +315,17 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         }} />
       )}
 
-      {tab === 'calc' && <div className="bar"><button className="big primary" onClick={calculate}>{t.calculate}</button></div>}
+      {tab === 'calc' && (
+        <div className="bar">
+          <button className={`saveBtn ${calc ? 'ready' : ''} ${fabAnim}`} onClick={onFab} aria-label={t.saveAria} title={t.saveAria}>
+            <img src="/fab.jpg" alt="" draggable={false} />
+            {fabAnim === 'saved'
+              ? <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+              : <svg viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4z" /></svg>}
+          </button>
+          <button className="big primary" onClick={calculate}>{t.calculate}</button>
+        </div>
+      )}
 
       {sheet && calc && (
         <SaveSheet
@@ -360,7 +350,7 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     </div>
     <aside className="mapSide">
       <Suspense fallback={<div className="mapLoading" aria-busy="true" />}>
-        <RouteMap tz={tz.iana} plan={mapPlan} onRoute={onRoute} voiceRoute={voiceRoute} />
+        <RouteMap tz={tz.iana} plan={mapPlan} onRoute={onRoute} />
       </Suspense>
     </aside>
     </div>
@@ -498,7 +488,7 @@ function Result({ r, tz, resting, onBroker }: { r: EtaResult; tz: string; restin
     <section id="result" className="result">
       <div className="small">ETA</div>
       <div className="eta">{formatInTz(r.etaMs, tz, locale)}</div>
-      <button className="brokerBtn" onClick={onBroker}><span>✉️</span>{t.bkOpen}<i>›</i></button>
+      <button className="brokerBtn" onClick={onBroker}>{t.bkOpen}<i>›</i></button>
 
       <div className="stats">
         <div><b>{formatHHMM(r.drivingMin)}</b><span>{t.netDriving}</span></div>
@@ -536,6 +526,8 @@ function Result({ r, tz, resting, onBroker }: { r: EtaResult; tz: string; restin
         <div className="ok">{t.enoughHours}</div>
       )}
 
+      <details className="schedule">
+        <summary>{t.schedule(r.segments.length)}</summary>
       <ol className="timeline">
         {r.segments.map((s, i) => (
           <li key={i} className={s.type}>
@@ -549,6 +541,7 @@ function Result({ r, tz, resting, onBroker }: { r: EtaResult; tz: string; restin
           </li>
         ))}
       </ol>
+      </details>
       <div className="small">{t.speedUsed(r.speedMph)}</div>
     </section>
   );

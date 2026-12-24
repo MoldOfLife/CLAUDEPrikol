@@ -7,7 +7,8 @@
 /** Map tiles, routing, address search, weather, truck stops. */
 export const CONNECT_HOSTS = [
   'https://tiles.openfreemap.org', // street map (vector tiles, style, fonts)
-  'https://basemap.nationalmap.gov', // satellite: USGS imagery (US public domain)
+  'https://tiles.maps.eox.at', // satellite base: Sentinel-2 cloudless (CC BY 4.0)
+  'https://basemap.nationalmap.gov', // satellite detail: USGS imagery (US public domain)
   'https://api.maptiler.com', // satellite: MapTiler, only used when a key is set
   'https://server.arcgisonline.com', // backup street map if OpenFreeMap is down
   'https://router.project-osrm.org', // routes
@@ -19,7 +20,7 @@ export const CONNECT_HOSTS = [
   'https://overpass-api.de', 'https://maps.mail.ru', 'https://overpass.kumi.systems', // truck stops
 ];
 
-export const IMG_HOSTS = ['https://tiles.openfreemap.org', 'https://basemap.nationalmap.gov', 'https://api.maptiler.com', 'https://server.arcgisonline.com'];
+export const IMG_HOSTS = ['https://tiles.openfreemap.org', 'https://tiles.maps.eox.at', 'https://basemap.nationalmap.gov', 'https://api.maptiler.com', 'https://server.arcgisonline.com'];
 
 export const CSP = [
   "default-src 'self'",
@@ -44,7 +45,7 @@ export const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'geolocation=(self), microphone=(self), camera=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), midi=(), interest-cohort=()',
+  'Permissions-Policy': 'geolocation=(self), microphone=(), camera=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), midi=(), interest-cohort=()',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-origin',
 };

@@ -132,10 +132,6 @@ export async function searchLive(q: string, signal: AbortSignal | undefined, onU
   onUpdate(list, true);
 }
 
-/** Whole result at once (voice input etc.). */
-export function searchPlaces(q: string, signal?: AbortSignal): Promise<Place[]> {
-  return new Promise((res) => { void searchLive(q, signal, (l, done) => { if (done) res(l); }).catch(() => res([])); });
-}
 
 // ---- OSM Nominatim: exact buildings; its rules ask for at most 1 request per second ----
 let nomFree = 0;

@@ -7,21 +7,19 @@ import { formatInTz, formatTimeInTz, formatDayInTz, type Arrival, type Segment, 
 import { FlowOverlay } from './flow';
 import { fmtDuration, useI18n } from './i18n';
 import {
-  looksLikeAddress, cumulative, fmtCoords, getRoutes, parseCoords, pointAtMiles, reversePlace, searchLive, searchPlaces, timeAtMile,
+  looksLikeAddress, cumulative, fmtCoords, getRoutes, parseCoords, pointAtMiles, reversePlace, searchLive, timeAtMile,
   TRUCK_MPH, type Place, type Route,
 } from './geo';
 import { fetchAlerts, fetchRouteWeather, iconFor, type WxAlert, type WxPoint } from './weather';
 import { brandKey, findTruckStops, type TruckStop } from './truckstops';
 import { cleanStop, MAX_STOPS, newStopId, routeLink, takeLinkRoute, type RouteStop, type StopKind } from './share';
 import { trafficZones } from './traffic';
-import { nameVariants } from './voiceParse';
-import { placeToEnglish } from './ruPlaces';
 import type { TrafficZone } from '@hos/engine';
 import { HUB_CITIES, SMALL_STATES, STATE_LABELS } from './states';
 import { cleanPlace, html, trusted, type SafeHtml } from './safe';
 import { ambiguous, meters, resolvePrecise } from './precise';
-import { LABELS_FROM, tweakStyle } from './mapStyle';
-import { hasWebGL, MAPTILER_KEY, satelliteSource, type MapLayer } from './satellite';
+import { addSatellite, applyMapMode, LABELS_FROM, tweakStyle } from './mapStyle';
+import { hasWebGL, MAPTILER_KEY, type MapLayer } from './satellite';
 import { MAP_MARKERS, validMarkers } from './mapMarkers';
 
 const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 49.4]]; // [lon, lat]
@@ -140,10 +138,28 @@ class MarkerGroup {
   clear() { this.undo.forEach((f) => f()); this.undo = []; this.list.forEach((m) => m.remove()); this.list = []; }
 }
 
-export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }: {
+/** A plain map button in MapLibre's own control style (same column, same look as zoom / location). */
+class ButtonControl implements maplibregl.IControl {
+  private box?: HTMLDivElement;
+  constructor(private title: string, private svg: string, private onClick: () => void) {}
+  onAdd() {
+    this.box = document.createElement('div');
+    this.box.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ctrlFit';
+    b.title = this.title;
+    b.setAttribute('aria-label', this.title);
+    b.innerHTML = this.svg; // constant icon markup, no user data
+    b.addEventListener('click', this.onClick);
+    this.box.append(b);
+    return this.box;
+  }
+  onRemove() { this.box?.remove(); }
+}
+
+export const RouteMap = memo(function RouteMap({ tz, plan, onRoute }: {
   tz: string; plan: MapPlan | null;
-  /** A route said by voice: names to look up, n changes on every new phrase. */
-  voiceRoute?: { from: string; to: string; n: number } | null;
   onRoute: (r: Route | null, label: string, work: WorkStop[], extra: { from: string; to: string; traffic: TrafficZone[] }) => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -225,11 +241,13 @@ export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }
     map.touchPitch.disable();
     map.scrollZoom.setWheelZoomRate(1 / 320);
     map.scrollZoom.setZoomRate(1 / 90);
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    // one column of controls, bottom right: frame the route, my location, fullscreen, zoom
+    map.addControl(new ButtonControl(tRef.current.fitTitle, '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>', () => recenterRef.current()), 'bottom-right');
     // "my location": the browser asks for permission only when this button is pressed; the position is
     // only drawn on the map, never stored or sent anywhere by this app
     map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true, timeout: 10_000 }, trackUserLocation: false, fitBoundsOptions: { maxZoom: 13 } }), 'bottom-right');
     if (rootRef.current) map.addControl(new maplibregl.FullscreenControl({ container: rootRef.current }), 'bottom-right');
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'imperial', maxWidth: 110 }), 'bottom-left');
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: ATTR }), 'bottom-right');
     map.once('load', () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
@@ -303,12 +321,8 @@ export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleOk.current) return;
-    if (!map.getSource('sat')) {
-      // satellite under the map's own roads / names (a "hybrid" view), shown only in satellite mode
-      const firstSymbol = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
-      map.addSource('sat', satelliteSource());
-      map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: layerRef.current === 'satellite' ? 'visible' : 'none' }, paint: { 'raster-fade-duration': 150 } }, firstSymbol);
-    }
+    // satellite under the map's own roads / names (a "hybrid" view), shown only in satellite mode
+    addSatellite(map, layerRef.current);
     if (map.getSource('route-main')) return;
     // routes: alternatives under the main one
     map.addSource('route-alts', { type: 'geojson', data: EMPTY });
@@ -379,7 +393,7 @@ export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }
   useEffect(() => {
     store.set('map.layer', layer);
     const map = mapRef.current;
-    if (map?.getLayer('sat')) map.setLayoutProperty('sat', 'visibility', layer === 'satellite' ? 'visible' : 'none');
+    if (map && styleOk.current) applyMapMode(map, layer);
   }, [layer, ready]);
 
   const [toast, setToast] = useState<string | null>(null);
@@ -626,28 +640,6 @@ export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }
     return () => { clearTimeout(timer); ac.abort(); };
   }, [route, etaKey, tz, locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- route said by voice: find both places (Russian names come declined: try a few spellings) ----
-  useEffect(() => {
-    if (!voiceRoute) return;
-    const ac = new AbortController();
-    const find = async (name: string) => {
-      // the map search knows only Latin names: Russian ones are translated first
-      for (const v of [...new Set([placeToEnglish(name), ...nameVariants(name)])]) {
-        const r = await searchPlaces(v, ac.signal).catch(() => [] as Place[]);
-        if (r.length) return r[0];
-      }
-      return null;
-    };
-    setLoading(true);
-    Promise.all([find(voiceRoute.from), find(voiceRoute.to)]).then(([a, b]) => {
-      if (ac.signal.aborted) return;
-      setLoading(false);
-      if (!a || !b) { flash(tRef.current.voiceNotFound(!a ? voiceRoute.from : voiceRoute.to)); return; }
-      setStart(a);
-      setStops([{ id: newStopId(), place: b, kind: 'delivery', dwellMin: 0 }]);
-    });
-    return () => ac.abort();
-  }, [voiceRoute?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function reverse() {
     const placed = [start, ...stops.map((s) => s.place)];
@@ -665,6 +657,8 @@ export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }
     setStops([{ id: newStopId(), place: null, kind: 'delivery', dwellMin: 0 }]);
     mapRef.current?.fitBounds(LOWER48, { padding: fitPad(), duration: 1200 });
   }
+  const recenterRef = useRef<() => void>(() => {});
+  recenterRef.current = () => recenter();
   function recenter() {
     const map = mapRef.current;
     if (!map) return;
@@ -843,11 +837,6 @@ export const RouteMap = memo(function RouteMap({ tz, plan, onRoute, voiceRoute }
         )}
       </div>
 
-      <div className="mapTools">
-        <button className="iconBtn" onClick={recenter} title={t.fitTitle} aria-label={t.fitTitle}>
-          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
-        </button>
-      </div>
 
       <div className="layerTool">
           <button
