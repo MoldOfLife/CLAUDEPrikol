@@ -25,3 +25,9 @@ Las Vegas (Pacific), +1 (Mountain), +2 (Central), +3 (Eastern). Выбор за�
 
 ## Capacitor
 `VITE_API_BASE=https://<your>.vercel.app npm run build`, затем `npx cap init && npx cap add ios android`. Движок импортируется как есть (в React Native тоже).
+
+## Запуск на этом компьютере
+
+Двойной щелчок по `start-local.command` (или `npm run serve`) → http://localhost:5173. Сайт виден только на этом компьютере.
+Для других в Wi-Fi — осознанно: `npm run serve:lan`. Разработка: `npm run dev`. Проверки: `npm test`, `npm audit`.
+Безопасность и спутниковая карта — см. `SECURITY_REPORT.md` (внутренний документ).
