@@ -36,6 +36,10 @@ export interface Route {
   legMiles: number[];
   /** how the route reaches the final address: last highway exit and the side of the street */
   approach?: Approach;
+  /** who built it: HERE / Valhalla consider the truck's size and weight, OSRM is a car route */
+  source?: 'here' | 'valhalla' | 'osrm';
+  /** what the router says about restrictions it could not respect (shown, never hidden) */
+  warnings?: { code: string; title: string; critical: boolean }[];
 }
 
 export interface Approach {

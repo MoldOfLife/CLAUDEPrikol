@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatTimeInTz, formatDayInTz } from '@hos/engine';
 import { fmtDuration, useI18n } from './i18n';
+import { Icon } from './icons';
 
 export type DriverStatus = 'sleeper' | 'off' | 'drive';
 const ORDER: DriverStatus[] = ['sleeper', 'off', 'drive'];
 
-const ICONS: Record<DriverStatus, JSX.Element> = {
-  sleeper: <svg viewBox="0 0 24 24"><path d="M3 18v-7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5" /><circle cx="7" cy="11" r="2" /><path d="M15 3h4l-4 4h4" className="zz" /></svg>,
-  off: <svg viewBox="0 0 24 24"><path d="M5 10h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z" /><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16" /><path d="M8 3c0 1.5 1.5 1.5 1.5 3M12 3c0 1.5 1.5 1.5 1.5 3" className="steam" /></svg>,
-  drive: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2.2" /><path d="M12 14.2V21M9.9 12.6 3.6 15M14.1 12.6l6.3 2.4" /></svg>,
-};
+const ICONS: Record<DriverStatus, JSX.Element> = { sleeper: <Icon name="bed" />, off: <Icon name="coffee" />, drive: <Icon name="wheel" /> };
 
 /** Three statuses in one track; a pill slides (with a little spring) under the chosen one. */
 export function StatusPicker({ value, onChange }: { value: DriverStatus; onChange: (s: DriverStatus) => void }) {

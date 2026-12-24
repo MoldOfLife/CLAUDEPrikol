@@ -1,11 +1,11 @@
 /**
- * Calm navigation look for the OpenFreeMap "liberty" vector style.
+ * Dark navigation look for the OpenFreeMap "liberty" vector style (our own recolour, not OpenFreeMap's dark style).
  *
- * The stock style is bright (saturated orange motorways, yellow arterials, strong green woods, deep-blue
- * water, black labels) and draws every shop and workshop as an icon. Here it is rebuilt as a light,
- * muted road map: neutral land, soft parks and water, white streets with thin grey edges, pale-yellow
- * arterials and warm highways, quiet grey labels, no business icons, flat buildings and house numbers
- * at street level. Only colours, widths, zoom ranges and which layers exist change: the data is the same.
+ * Near-black land, dark-blue water, roads as a clear hierarchy: interstates warm amber-grey and widest,
+ * US / state highways lighter grey, local streets dim. State borders a light dashed-free line on a dark halo.
+ * Road shields keep their own sprites (readable on dark); labels are light grey on a black halo.
+ * The route (blue) is drawn on top by the app and is the brightest thing on the map.
+ * Only colours, widths, zoom ranges and which layers exist change: the data is the same.
  */
 import type { LayerSpecification, Map as MLMap, StyleSpecification } from 'maplibre-gl';
 import { satelliteLayers, type MapLayer } from './satellite';
@@ -14,39 +14,39 @@ import { satelliteLayers, type MapLayer } from './satellite';
 export const LABELS_FROM = 6.2;
 
 export const C = {
-  land: '#f4f2ee',
-  residential: '#efede8',
-  park: '#d3e8cc',
-  wood: '#d8eacf',
-  grass: '#dcecd3',
-  sand: '#f3eedd',
-  ice: '#eef3f4',
-  water: '#a8d0ef',
-  waterLine: '#9cc6ea',
-  waterText: '#4b7aa6',
-  hospital: '#f6e4e2',
-  school: '#efeee4',
-  cemetery: '#dde8d5',
-  pitch: '#dfeccf',
-  airport: '#eceae6',
-  runway: '#e2e0db',
-  building: '#e6e3de',
-  buildingEdge: '#d9d5cf',
-  street: '#ffffff',
-  streetEdge: '#dedbd5',
-  service: '#fbfbfa',
-  serviceEdge: '#e5e2dd',
-  arterial: '#fdf6dc',
-  arterialEdge: '#e8dbab',
-  highway: '#f8dc90',
-  highwayEdge: '#e2bd66',
-  rail: '#c9c7c3',
-  path: '#f9f8f6',
-  boundary: 'rgba(120,128,140,.55)',
-  text: '#5f6368',
-  textStrong: '#3c4043',
-  roadText: '#6b6f74',
-  halo: 'rgba(255,255,255,.92)',
+  land: '#0f1012',
+  residential: '#141518',
+  park: '#13201a',
+  wood: '#121c16',
+  grass: '#131d17',
+  sand: '#1b1a16',
+  ice: '#1a1d21',
+  water: '#0d2236',
+  waterLine: '#16344f',
+  waterText: '#6f97bd',
+  hospital: '#1f1517',
+  school: '#18181a',
+  cemetery: '#141c16',
+  pitch: '#142018',
+  airport: '#18191c',
+  runway: '#26282c',
+  building: '#1d1e22',
+  buildingEdge: '#2a2c31',
+  street: '#2b2d33',
+  streetEdge: '#1a1b1f',
+  service: '#232429',
+  serviceEdge: '#18191c',
+  arterial: '#41444c',
+  arterialEdge: '#1c1d21',
+  highway: '#6b5a3a',
+  highwayEdge: '#2a2418',
+  rail: '#34363b',
+  path: '#24262b',
+  boundary: 'rgba(170,176,186,.5)',
+  text: '#9a9ca3',
+  textStrong: '#d6d7da',
+  roadText: '#b4b6bc',
+  halo: 'rgba(10,10,11,.92)',
 } as const;
 
 /** Layers that only add clutter for a truck dispatcher. */
@@ -132,7 +132,7 @@ function restyle(l: LayerSpecification): LayerSpecification | null {
   }
 
   if (id === 'boundary_3') return null; // replaced by STATE_LAYERS: it drew states, counties and towns alike
-  if (id === 'boundary_2' && l.type === 'line') return { ...l, paint: { ...l.paint, 'line-color': 'rgba(110,116,126,.7)' } };
+  if (id === 'boundary_2' && l.type === 'line') return { ...l, paint: { ...l.paint, 'line-color': 'rgba(150,156,166,.6)' } };
 
   if (l.type === 'symbol') {
     const halo = { 'text-halo-color': C.halo, 'text-halo-width': 1.4, 'text-halo-blur': 0.4 };
@@ -151,7 +151,9 @@ function restyle(l: LayerSpecification): LayerSpecification | null {
     }
     if (id === 'airport') return { ...l, minzoom: 9, paint: { ...l.paint, 'text-color': C.text, ...halo } };
     if (id === 'road_one_way_arrow' || id === 'road_one_way_arrow_opposite') return { ...l, minzoom: 16.5, paint: { ...l.paint, 'icon-opacity': 0.45 } };
-    return l; // highway shields stay as they are: they are the main navigation signs
+    if (/shield/.test(id)) return l; // highway shields keep their own signs: they are the main navigation marks
+    if (l.layout && 'text-field' in l.layout) return { ...l, paint: { ...l.paint, 'text-color': C.text, ...halo } }; // anything else: light on dark
+    return l;
   }
   return l;
 }
@@ -167,19 +169,19 @@ function stateLayers(source: string): LayerSpecification[] {
     {
       id: 'county-line', type: 'line', source, 'source-layer': 'boundary', minzoom: 8,
       filter: ['all', ['==', ['get', 'admin_level'], 6], ...land.slice(1)] as never,
-      paint: { 'line-color': 'rgba(130,134,145,.45)', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 14, 1], 'line-dasharray': [3, 2] },
+      paint: { 'line-color': 'rgba(150,154,165,.32)', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 14, 1], 'line-dasharray': [3, 2] },
     },
     {
       id: 'state-casing', type: 'line', source, 'source-layer': 'boundary',
       filter: ['all', ['==', ['get', 'admin_level'], 4], ...land.slice(1)] as never,
       layout: { 'line-join': 'round' },
-      paint: { 'line-color': 'rgba(255,255,255,.75)', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 2.6, 8, 4, 14, 6] },
+      paint: { 'line-color': 'rgba(0,0,0,.55)', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 2.6, 8, 4, 14, 6] },
     },
     {
       id: 'state-line', type: 'line', source, 'source-layer': 'boundary',
       filter: ['all', ['==', ['get', 'admin_level'], 4], ...land.slice(1)] as never,
       layout: { 'line-join': 'round' },
-      paint: { 'line-color': '#8d929c', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 8, 1.3, 14, 2] },
+      paint: { 'line-color': '#8a8f99', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 8, 1.3, 14, 2] },
     },
   ];
 }
@@ -189,7 +191,7 @@ function houseNumbers(source: string): LayerSpecification {
   return {
     id: 'housenumber', type: 'symbol', source, 'source-layer': 'housenumber', minzoom: 17,
     layout: { 'text-field': ['get', 'housenumber'], 'text-font': ['Noto Sans Regular'], 'text-size': 10.5, 'text-padding': 3 },
-    paint: { 'text-color': '#8a8d91', 'text-halo-color': C.halo, 'text-halo-width': 1 },
+    paint: { 'text-color': '#8b8e95', 'text-halo-color': C.halo, 'text-halo-width': 1 },
   };
 }
 

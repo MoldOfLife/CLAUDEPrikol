@@ -1,7 +1,10 @@
-import { defineConfig, type Plugin } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 // @ts-ignore plain JS module shared with the Vercel function
 import censusHandler from '../../api/census.mjs';
+// @ts-ignore plain JS module shared with the Vercel function
+import routeHandler from '../../api/route.mjs';
 // @ts-ignore plain JS module shared with vercel.json (a test keeps them equal)
 import { SECURITY_HEADERS } from '../../security/headers.mjs';
 
@@ -13,12 +16,20 @@ function localApi(): Plugin {
       req.url = '/api/census' + (req.url ?? '');
       void censusHandler(req, res);
     });
+    server.middlewares.use('/api/route', (req, res) => {
+      req.url = '/api/route' + (req.url ?? '');
+      void routeHandler(req, res);
+    });
   };
   return { name: 'local-api', configureServer: mount, configurePreviewServer: mount };
 }
 
 // The dev server needs an inline script for hot reload, so the strict CSP is used by preview / production only.
 const { 'Content-Security-Policy': _csp, ...devHeaders } = SECURITY_HEADERS as Record<string, string>;
+
+// Server-only keys for /api/route on the local servers (never VITE_*, never sent to the page).
+const serverEnv = loadEnv('production', fileURLToPath(new URL('../..', import.meta.url)), '');
+for (const k of ['HERE_API_KEY', 'VALHALLA_URL']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
 
 export default defineConfig({
   plugins: [react(), localApi()],

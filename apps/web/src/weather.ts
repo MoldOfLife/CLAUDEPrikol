@@ -38,15 +38,16 @@ export function classify(code: number, windMph: number): { kind: WxKind; hazard:
   return { kind: 'ok', hazard: false };
 }
 
-export const WX_ICON: Record<WxKind, string> = {
-  snow: '❄️', ice: '🧊', storm: '⛈️', fog: '🌫️', wind: '💨', rain: '🌧️', ok: '☀️',
+/** Icon names from icons.tsx (no emoji). */
+export const WX_ICON: Record<WxKind, 'snow' | 'ice' | 'storm' | 'fog' | 'wind' | 'rain' | 'sun'> = {
+  snow: 'snow', ice: 'ice', storm: 'storm', fog: 'fog', wind: 'wind', rain: 'rain', ok: 'sun',
 };
 
-export function iconFor(p: WxPoint): string {
+export function iconFor(p: WxPoint): 'snow' | 'ice' | 'storm' | 'fog' | 'wind' | 'rain' | 'sun' | 'partly' | 'cloud' {
   if (p.kind !== 'ok') return WX_ICON[p.kind];
-  if (p.code === 0 || p.code === 1) return '☀️';
-  if (p.code === 2) return '⛅';
-  return '☁️';
+  if (p.code === 0 || p.code === 1) return 'sun';
+  if (p.code === 2) return 'partly';
+  return 'cloud';
 }
 
 export async function fetchRouteWeather(

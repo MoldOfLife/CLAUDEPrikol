@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { enX, roX, ruX } from './i18nExtra';
 
 export type Lang = 'en' | 'ru' | 'ro';
 export const LANGS: { id: Lang; label: string }[] = [
@@ -8,7 +9,7 @@ export const LANGS: { id: Lang; label: string }[] = [
 ];
 export const LOCALE: Record<Lang, string> = { en: 'en-US', ru: 'ru-RU', ro: 'ro-RO' };
 
-const en = {
+const enBase = {
   refresh: 'Refresh',
   tzAria: 'Time zone',
   tabCalc: 'Calculate',
@@ -142,7 +143,7 @@ const en = {
   deliveryShort: 'D',
   stopPh: (k: string) => `${k}: address or coordinates`,
   dwell: 'Load / unload time',
-  addStop: '+ Add stop',
+  addStop: 'Add stop',
   removeStop: 'Remove stop',
   toggleKind: 'Switch pickup / delivery',
   reverse: 'Reverse the order',
@@ -171,9 +172,9 @@ const en = {
   traffic: 'Traffic',
 };
 
-type Dict = typeof en;
+type DictBase = typeof enBase;
 
-const ru: Dict = {
+const ruBase: DictBase = {
   refresh: 'Обновить',
   tzAria: 'Часовой пояс',
   tabCalc: 'Расчёт',
@@ -303,7 +304,7 @@ const ru: Dict = {
   deliveryShort: 'D',
   stopPh: (k) => `${k}: адрес или координаты`,
   dwell: 'Время погрузки / разгрузки',
-  addStop: '+ Добавить точку',
+  addStop: 'Добавить точку',
   removeStop: 'Удалить точку',
   toggleKind: 'Переключить pickup / delivery',
   reverse: 'Развернуть порядок',
@@ -332,7 +333,7 @@ const ru: Dict = {
   traffic: 'Пробки',
 };
 
-const ro: Dict = {
+const roBase: DictBase = {
   refresh: 'Actualizează',
   tzAria: 'Fus orar',
   tabCalc: 'Calcul',
@@ -462,7 +463,7 @@ const ro: Dict = {
   deliveryShort: 'D',
   stopPh: (k) => `${k}: adresă sau coordonate`,
   dwell: 'Timp de încărcare / descărcare',
-  addStop: '+ Adaugă punct',
+  addStop: 'Adaugă punct',
   removeStop: 'Șterge punctul',
   toggleKind: 'Comută pickup / delivery',
   reverse: 'Inversează ordinea',
@@ -491,6 +492,10 @@ const ro: Dict = {
   traffic: 'Trafic',
 };
 
+const en = { ...enBase, ...enX };
+type Dict = typeof en;
+const ru: Dict = { ...ruBase, ...ruX };
+const ro: Dict = { ...roBase, ...roX };
 export const DICTS: Record<Lang, Dict> = { en, ru, ro };
 
 export interface I18n { lang: Lang; t: Dict; locale: string }

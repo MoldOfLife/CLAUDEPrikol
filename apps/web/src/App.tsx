@@ -1,32 +1,36 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  computeEta, formatHHMM, formatInTz, formatTimeInTz, formatDayInTz, parseHHMM,
-  NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type TrafficZone, type WorkStop,
+  computeEta, formatHHMM, formatInTz, formatTimeInTz, parseHHMM,
+  NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type WorkStop,
 } from '@hos/engine';
 import { loadSaved, newId, persistSaved, type SavedEta } from './saved';
-import type { MapPlan } from './RouteMap';
-// The map (and its 1 MB library) loads after the form is already on screen.
-const RouteMap = lazy(() => import('./RouteMap').then((m) => ({ default: m.RouteMap })));
+// The map (and its 1 MB library) loads after the panel is already on screen.
+const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
-import { TRUCK_MPH, type Route } from './geo';
+import { cumulative, TRUCK_MPH } from './geo';
 import { DICTS, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
+import { Icon } from './icons';
+import { RoutePanel } from './RoutePanel';
+import { StopsList } from './StopsList';
+import { ResultView } from './ResultView';
+import { cityState, short } from './PlaceInput';
+import { trafficZones } from './traffic';
+import { DEFAULT_TRUCK, type TruckSpec } from './routing';
+import { TruckSide } from './truck';
+import { trip, useTrip } from './trip';
+import { useTripEffects } from './tripEffects';
 
-type FieldKey = 'miles' | 'drive' | 'cycle';
-type Tab = 'calc' | 'saved';
-const EMPTY: Record<FieldKey, string> = { miles: '', drive: '', cycle: '' };
+type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
+type View = 'trip' | 'saved' | 'settings';
+type Snap = 'peek' | 'half' | 'full';
 
 const ls = {
   get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
-interface Calc {
-  r: EtaResult;
-  startMs: number;
-  snap: { miles: number; drive: string; cycle: string; mode: Mode };
-  resting: boolean;
-}
+interface Calc { r: EtaResult; resting: boolean; snap: { miles: number; drive: string; cycle: string; mode: Mode } }
 
 export function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -34,155 +38,180 @@ export function App() {
   useEffect(() => { document.documentElement.lang = lang; ls.set('lang', lang); }, [lang]);
   return (
     <I18nCtx.Provider value={i18n}>
-      <Main lang={lang} setLang={setLang} />
+      <Shell lang={lang} setLang={setLang} />
       <Welcome />
     </I18nCtx.Provider>
   );
 }
 
-function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
-  const { t, locale } = useI18n();
-  const [now, setNow] = useState(Date.now());
-  const [tzId, setTzId] = useState(ls.get('tz', 'pt'));
-  const [tab, setTab] = useState<Tab>('calc');
-  const [vals, setVals] = useState<Record<FieldKey, string>>(EMPTY);
-  const [mode, setMode] = useState<Mode>('normal');
-  const [speed, setSpeed] = useState('');
-  const [stopEvery, setStopEvery] = useState(String(NORMAL_STOPS.everyDriveMin / 60));
-  const [stopMin, setStopMin] = useState(String(NORMAL_STOPS.durationMin));
-  const [msg, setMsg] = useState<string | null>(null);
-  const [calc, setCalc] = useState<Calc | null>(null);
-  const [saved, setSaved] = useState<SavedEta[]>(loadSaved);
-  const [sheet, setSheet] = useState(false);
-  const [toast, setToast] = useState<{ text: string; open?: boolean } | null>(null);
-  const [fabAnim, setFabAnim] = useState<'' | 'shake' | 'saved'>('');
-  const toastTimer = useRef<number>();
-  const [routeLabel, setRouteLabel] = useState('');
-  const [milesFlash, setMilesFlash] = useState(0);
-  const [work, setWork] = useState<WorkStop[]>([]);
-  const [places, setPlaces] = useState({ from: '', to: '' });
-  const [broker, setBroker] = useState(false);
-  const [zones, setZones] = useState<TrafficZone[]>([]);
-  const [rush, setRushRaw] = useState(() => ls.get('rush', '1') === '1');
-  const setRush = (v: boolean) => { setRushRaw(v); ls.set('rush', v ? '1' : '0'); setCalc(null); };
-  const [status, setStatusRaw] = useState<DriverStatus>(() => (ls.get('status', 'drive') as DriverStatus));
-  const [restMin, setRestMin] = useState(0);
-  const setStatus = (s: DriverStatus) => { setStatusRaw(s); ls.set('status', s); setCalc(null); setMsg(null); };
+const isWide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
 
-  /** Map picked a route: its miles go straight into the calculation, truck speed 55 mph. */
-  const onRoute = useCallback((r: Route | null, label: string, w: WorkStop[], pl: { from: string; to: string; traffic: TrafficZone[] }) => {
-    setWork(w);
-    setPlaces({ from: pl.from, to: pl.to });
-    setZones(pl.traffic);
-    if (!r) { setRouteLabel(''); return; }
-    setVals((p) => ({ ...p, miles: String(Math.round(r.miles)) }));
-    setSpeed((s) => (s.trim() === '' ? String(TRUCK_MPH) : s));
-    setCalc(null);
-    setRouteLabel(label);
-    setMilesFlash((n) => n + 1);
+function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
+  const { t, locale } = useI18n();
+  useTripEffects();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const i = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(i); }, []);
+  const [tzId, setTzId] = useState(ls.get('tz', 'pt'));
+  const tz = TIMEZONES.find((z) => z.id === tzId) ?? TIMEZONES[0];
+  const tzShort = tz.id.toUpperCase();
+  useEffect(() => { trip.set({ tz: tz.iana }); }, [tz.iana]);
+
+  const [view, setView] = useState<View>('trip');
+  const [wide, setWide] = useState(isWide);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const f = () => setWide(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  const [open, setOpenRaw] = useState(() => ls.get('panel.open', '1') === '1');
+  const setOpen = (v: boolean) => { setOpenRaw(v); ls.set('panel.open', v ? '1' : '0'); };
+  const [snap, setSnap] = useState<Snap>('half');
+  const [online, setOnline] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
 
-  const tz = TIMEZONES.find((z) => z.id === tzId) ?? TIMEZONES[0];
+  // ---- inputs ----
+  const [vals, setVals] = useState<Record<FieldKey, string>>({ miles: '', drive: '', cycle: '', speed: '' });
+  const set = (k: FieldKey, v: string) => setVals((p) => ({ ...p, [k]: v }));
+  const [mode, setMode] = useState<Mode>('normal');
+  const [stopEvery, setStopEvery] = useState(String(NORMAL_STOPS.everyDriveMin / 60));
+  const [stopMin, setStopMin] = useState(String(NORMAL_STOPS.durationMin));
+  const [rush, setRushRaw] = useState(() => ls.get('rush', '1') === '1');
+  const setRush = (v: boolean) => { setRushRaw(v); ls.set('rush', v ? '1' : '0'); };
+  const [status, setStatusRaw] = useState<DriverStatus>(() => {
+    const s = ls.get('status', 'drive');
+    return s === 'sleeper' || s === 'off' ? s : 'drive';
+  });
+  const setStatus = (s: DriverStatus) => { setStatusRaw(s); ls.set('status', s); };
+  const [restMin, setRestMin] = useState(0);
 
-  useEffect(() => { const i = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(i); }, []);
+  // ---- route (miles, work stops, rush-hour zones come from it) ----
+  const route = useTrip((s) => s.routes[s.sel] ?? null);
+  const routeState = useTrip((s) => s.routeState);
+  const stops = useTrip((s) => s.stops);
+  const start = useTrip((s) => s.start);
+  const placed = stops.filter((s) => s.place);
+  const work = useMemo<WorkStop[]>(() => {
+    if (!route) return [];
+    let acc = 0;
+    return placed.slice(0, -1).flatMap((s, i) => {
+      acc += route.legMiles[i] ?? 0;
+      return s.kind === 'via' ? [] : [{ atMile: acc, minutes: s.dwellMin, kind: s.kind, label: `${s.kind === 'pickup' ? t.pickup : t.delivery}: ${short(s.place!)}` }];
+    });
+  }, [route, stops, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zones = useMemo(() => (route ? trafficZones(route, cumulative(route.coords)) : []), [route]);
+  const manual = vals.miles.trim() !== '';
+  const [manualOpen, setManualOpen] = useState(false);
 
-  const showToast = (text: string, open = false) => {
-    setToast({ text, open });
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3500);
-  };
+  // ---- validation: each field says what is wrong ----
+  const parsed = useMemo(() => {
+    const miles = manual ? Number(vals.miles.replace(',', '.')) : route ? route.miles : NaN; // route miles stay unrounded
+    const drive = vals.drive.trim() === '' ? 0 : parseHHMM(vals.drive);
+    const cycle = vals.cycle.trim() === '' ? 70 * 60 : parseHHMM(vals.cycle);
+    const speed = vals.speed.trim() === '' ? undefined : Number(vals.speed.replace(',', '.'));
+    const errs: Partial<Record<FieldKey, string>> = {};
+    if (!(miles >= 0 && miles <= 6000)) errs.miles = t.errMiles;
+    if (status === 'drive' && (drive === null || drive > 11 * 60)) errs.drive = t.errDrive;
+    if (cycle === null || cycle > 70 * 60) errs.cycle = t.errCycle;
+    if (speed !== undefined && !(speed >= 20 && speed <= 80)) errs.speed = t.errSpeed;
+    return { miles, drive, cycle, speed, errs };
+  }, [vals, route, manual, status, t]);
 
-  const pickTz = (id: string) => { setTzId(id); ls.set('tz', id); };
+  const [calcOn, setCalcOn] = useState(false);
+  const [calc, setCalc] = useState<Calc | null>(null);
+  const [showErrs, setShowErrs] = useState(false);
+  const errs = showErrs || calcOn ? parsed.errs : {};
+  const hasErrs = Object.keys(parsed.errs).length > 0;
 
-  /** "Refresh": time now + wipe every input and the result. */
-  function refresh() {
-    setNow(Date.now());
-    setVals(EMPTY);
-    setRestMin(0);
-    setSpeed('');
-    setCalc(null);
-    setMsg(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  function compute(): Calc | null {
+    if (hasErrs) return null;
+    const ts = Date.now();
+    const fromRoute = !manual && !!route;
+    const r = computeEta({
+      startMs: ts, milesRemaining: parsed.miles, mode, speedMph: parsed.speed,
+      // Driving: Shift is taken as at least 3h longer than Drive (max 14h).
+      // Sleeper / Off Duty: the engine finishes the reset under way, then starts fresh.
+      clocks: status === 'drive'
+        ? { driveMin: parsed.drive!, shiftMin: Math.min(14 * 60, parsed.drive! + 180), cycleMin: parsed.cycle! }
+        : { driveMin: 0, shiftMin: 0, cycleMin: parsed.cycle! },
+      restingMin: status === 'drive' ? undefined : restMin,
+      stops: { everyDriveMin: Number(stopEvery) * 60 || undefined, durationMin: Number(stopMin) || undefined },
+      work: fromRoute ? work : [],
+      traffic: rush && fromRoute ? zones : [],
+    });
+    return {
+      r, resting: status !== 'drive',
+      snap: {
+        miles: parsed.miles,
+        drive: status === 'drive' ? vals.drive.trim() || '0:00' : `${status === 'sleeper' ? 'SB' : 'OFF'} ${Math.floor(restMin / 60)}:${String(restMin % 60).padStart(2, '0')}`,
+        cycle: vals.cycle.trim() || '70:00', mode,
+      },
+    };
   }
-
-  const set = (k: FieldKey, v: string) => {
-    setVals((p) => ({ ...p, [k]: v }));
-    if (k === 'miles') setRouteLabel(''); // typed by hand: no longer the map route
-  };
-
-  const parsed = useMemo(() => ({
-    miles: vals.miles.trim() === '' ? NaN : Number(vals.miles.replace(',', '.')),
-    // Empty Drive = 0: the driver is in the sleeper / out of drive hours.
-    drive: vals.drive.trim() === '' ? 0 : parseHHMM(vals.drive),
-    // Empty Cycle = a full 70h.
-    cycle: vals.cycle.trim() === '' ? 70 * 60 : parseHHMM(vals.cycle),
-  }), [vals]);
 
   function calculate() {
-    const errors: string[] = [];
-    if (!(parsed.miles >= 0)) errors.push(t.milesField);
-    if (status === 'drive' && parsed.drive === null) errors.push('Drive');
-    if (parsed.cycle === null) errors.push('Cycle');
-    const ts = Date.now();
-    setNow(ts);
-    if (errors.length) { setMsg(t.fill(errors.join(', '))); return; }
-    const sp = speed.trim() === '' ? undefined : Number(speed.replace(',', '.'));
-    try {
-      const r = computeEta({
-        startMs: ts, milesRemaining: parsed.miles, mode, speedMph: sp,
-        // Driving: Shift is not asked; it is taken as at least 3h longer than Drive (max 14h).
-        // Sleeper / Off Duty: the engine finishes the reset that is under way, then starts fresh.
-        clocks: status === 'drive'
-          ? { driveMin: parsed.drive!, shiftMin: Math.min(14 * 60, parsed.drive! + 180), cycleMin: parsed.cycle! }
-          : { driveMin: 0, shiftMin: 0, cycleMin: parsed.cycle! },
-        restingMin: status === 'drive' ? undefined : restMin,
-        stops: { everyDriveMin: Number(stopEvery) * 60 || undefined, durationMin: Number(stopMin) || undefined },
-        // Loading / unloading belongs only to the map route the miles came from.
-        work: routeLabel ? work : [],
-        // Rush hour in the big metros on the map route (local time of each city).
-        traffic: rush && routeLabel ? zones : [],
-      });
-      setCalc({ r, startMs: ts, resting: status !== 'drive', snap: { miles: parsed.miles, drive: status === 'drive' ? vals.drive.trim() || '0:00' : `${status === 'sleeper' ? 'SB' : 'OFF'} ${Math.floor(restMin / 60)}:${String(restMin % 60).padStart(2, '0')}`, cycle: vals.cycle.trim() || '70:00', mode } });
-      setMsg(null);
-      setTimeout(() => document.getElementById('result')?.scrollIntoView({ behavior: 'smooth' }), 50);
-    } catch (e) {
-      setMsg((e as Error).message);
-    }
-  }
-
-  function onFab() {
-    if (!calc) {
-      setFabAnim('shake');
-      window.setTimeout(() => setFabAnim(''), 500);
-      showToast(t.calcFirst);
+    setNow(Date.now());
+    setShowErrs(true);
+    if (hasErrs) {
+      const first = (['miles', 'drive', 'cycle', 'speed'] as FieldKey[]).find((k) => parsed.errs[k]);
+      if (first === 'miles') setManualOpen(true);
+      if (first === 'speed') (document.querySelector('details.params') as HTMLDetailsElement | null)?.setAttribute('open', '');
+      window.setTimeout(() => document.getElementById(`f-${first}`)?.focus(), 30);
       return;
     }
-    setSheet(true);
+    setCalcOn(true);
+    setCalc(compute());
+    if (!wide) setSnap('half');
   }
 
+  // after the first calculation the ETA follows every change by itself;
+  // while a new route is on its way, the old ETA stays, marked "updating"
+  const updating = calcOn && routeState === 'loading';
+  useEffect(() => {
+    if (!calcOn || routeState === 'loading') return;
+    setCalc(compute());
+  }, [calcOn, parsed, mode, stopEvery, stopMin, rush, status, restMin, work, zones, routeState]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    trip.set({ plan: calc ? { segments: calc.r.segments, etaMs: calc.r.etaMs, miles: calc.snap.miles, arrivals: calc.r.arrivals } : null });
+  }, [calc]);
+
+  // ---- saved ETAs ----
+  const [saved, setSaved] = useState<SavedEta[]>(loadSaved);
+  const [saveSheet, setSaveSheet] = useState(false);
+  const [saveFx, setSaveFx] = useState<'' | 'shake' | 'saved'>('');
+  const [broker, setBroker] = useState(false);
+  const toast = useTrip((s) => s.toast);
+  const [toastOpen, setToastOpen] = useState(false);
+  const say = (text: string, openSaved = false) => {
+    trip.set({ toast: text }); setToastOpen(openSaved);
+    window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), 3500);
+  };
+
+  function onSave() {
+    if (!calc) { setSaveFx('shake'); window.setTimeout(() => setSaveFx(''), 450); say(t.calcFirst); return; }
+    setSaveSheet(true);
+  }
   function saveToOrder(order: string) {
     if (!calc) return;
-    const { r, snap } = calc;
+    const { r, snap: sn } = calc;
     const entry: SavedEta = {
       id: newId(), order: order.trim(), savedAtMs: Date.now(), etaMs: r.etaMs,
       resumeAtMs: r.resumeAtMs, needsRest: r.needsRest, needsRestart: r.needsRestart,
-      mode: snap.mode, speedMph: r.speedMph, miles: snap.miles,
-      drive: snap.drive, shift: '', cycle: snap.cycle,
-      totalMin: r.totalMin, drivingMin: r.drivingMin,
+      mode: sn.mode, speedMph: r.speedMph, miles: sn.miles,
+      drive: sn.drive, shift: '', cycle: sn.cycle, totalMin: r.totalMin, drivingMin: r.drivingMin,
     };
     const next = [entry, ...saved];
     setSaved(next); persistSaved(next);
-    setSheet(false);
-    setFabAnim('saved');
-    window.setTimeout(() => setFabAnim(''), 1800);
-    showToast(t.savedTo(entry.order), true);
+    setSaveSheet(false);
+    setSaveFx('saved');
+    window.setTimeout(() => setSaveFx(''), 1600);
+    say(t.savedTo(entry.order), true);
   }
-
-  function removeSaved(id: string) {
-    const next = saved.filter((s) => s.id !== id);
-    setSaved(next); persistSaved(next);
-  }
-
   const recentOrders = useMemo(() => {
     const seen = new Set<string>(); const out: string[] = [];
     for (const s of [...saved].sort((a, b) => b.savedAtMs - a.savedAtMs)) {
@@ -193,171 +222,264 @@ function Main({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return out;
   }, [saved]);
 
-  const field = (k: FieldKey, label: string, ph: string, opts?: { dim?: boolean; hint?: string; num?: boolean }) => (
-    <label className={`field ${opts?.dim ? 'dim' : ''}`}>
+  // ---- panel: desktop side panel / phone bottom sheet ----
+  const panelRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    const report = () => {
+      const r = el.getBoundingClientRect();
+      trip.set({ inset: wide ? { left: open ? Math.round(r.right) : 0, bottom: 0 } : { left: 0, bottom: Math.max(0, Math.round(window.innerHeight - r.top)) } });
+    };
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    el.addEventListener('transitionend', report);
+    return () => { ro.disconnect(); el.removeEventListener('transitionend', report); };
+  }, [wide, open, snap]);
+
+  const sheet = useSheetDrag(panelRef, snap, setSnap, !wide);
+  const onField = (el: HTMLElement) => {
+    if (!wide && snap !== 'full') { setSnap('full'); window.setTimeout(() => el.scrollIntoView({ block: 'center' }), 300); }
+  };
+
+  // Escape: back from Saved / Settings
+  useEffect(() => {
+    if (view === 'trip') return;
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.overlay')) setView('trip'); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [view]);
+
+  const showStops = useTrip((s) => s.showStops);
+  const field = (k: FieldKey, label: string, ph: string, opts?: { hint?: string; num?: boolean }) => (
+    <label className={`field ${errs[k] ? 'invalid' : ''}`}>
       <span className="lbl">{label}{opts?.hint && <em>{opts.hint}</em>}</span>
-      <input inputMode={opts?.num ? 'decimal' : 'text'} autoComplete="off" placeholder={ph} value={vals[k]}
-        onChange={(e) => set(k, e.target.value)} />
+      <input id={`f-${k}`} inputMode={opts?.num ? 'decimal' : 'text'} autoComplete="off" placeholder={ph} value={vals[k]}
+        aria-invalid={!!errs[k]} aria-describedby={errs[k] ? `e-${k}` : undefined}
+        onFocus={(e) => onField(e.target)} onChange={(e) => set(k, e.target.value)} />
+      {errs[k] && <span className="fieldErr" id={`e-${k}`}><Icon name="warn" />{errs[k]}</span>}
     </label>
   );
 
-  const mapPlan = useMemo<MapPlan | null>(
-    () => (calc ? { segments: calc.r.segments, etaMs: calc.r.etaMs, miles: calc.snap.miles, arrivals: calc.r.arrivals } : null), [calc]);
+  const milesSlot = (
+    <div className="milesRow">
+      {route && !manual && !manualOpen
+        ? <button className="textBtn quiet" onClick={() => setManualOpen(true)}><Icon name="plus" />{t.milesManual}</button>
+        : (route || manualOpen || manual || errs.miles)
+          ? field('miles', t.milesLeft, route ? String(Math.round(route.miles)) : '0', { hint: route ? ` · ${t.milesFromRoute}: ${Math.round(route.miles)}` : ' mi', num: true })
+          : <button className="textBtn quiet" onClick={() => setManualOpen(true)}><Icon name="plus" />{t.milesManual}</button>}
+    </div>
+  );
+
+  const speedShown = vals.speed.trim() || SPEED_PROFILES[mode];
+  const eta = calc ? formatInTz(calc.r.etaMs, tz.iana, locale) : null;
+  const verdictBad = calc ? calc.r.segments.some((x, i) => (x.type === 'reset' || x.type === 'restart') && !(calc.resting && i === 0)) : false;
+  const milesShown = manual ? vals.miles : route ? String(Math.round(route.miles)) : '';
 
   return (
-    <div className="shell">
-    <div className="app">
-      <header className="top">
-        <div className="brand">
-          <img src="/icon-192.png" alt="" />
-          <div>
-            <b>HOS ETA</b>
-            <span className="small">{formatTimeInTz(now, tz.iana, locale)} · {formatDayInTz(now, tz.iana, locale)}</span>
-          </div>
-        </div>
-        <div className="headRight">
-          <div className="langs" role="group" aria-label="Language">
-            {LANGS.map((l) => (
-              <button key={l.id} className={l.id === lang ? 'on' : ''} onClick={() => setLang(l.id)} aria-pressed={l.id === lang}>{l.label}</button>
-            ))}
-          </div>
-          <button className="iconBtn" onClick={refresh} title={t.refresh} aria-label={t.refresh}>
-            <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
-          </button>
-        </div>
-      </header>
+    <div className={`shell ${wide ? 'wide' : 'narrow'} ${open || !wide ? 'panelOpen' : 'panelClosed'}`}>
+      <main className="mapArea" aria-label="Map">
+        <Suspense fallback={<div className="mapLoading" aria-busy="true"><TruckSide className="loading" /></div>}>
+          <MapView />
+        </Suspense>
+        {!online && <div className="offline" role="status"><Icon name="offline" />{t.offlineBanner}</div>}
+      </main>
 
-      <div className="tzRow">
-        <span className="small">{t.tzAria}</span>
-        <div className="segmented" role="radiogroup" aria-label={t.tzAria}>
-          {TIMEZONES.map((z) => (
-            <button key={z.id} role="radio" aria-checked={z.id === tz.id} className={z.id === tz.id ? 'on' : ''} onClick={() => pickTz(z.id)} title={z.name}>
-              {z.label === 'Las Vegas' ? 'PT' : z.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'calc'} className={tab === 'calc' ? 'on' : ''} onClick={() => setTab('calc')}>{t.tabCalc}</button>
-        <button role="tab" aria-selected={tab === 'saved'} className={tab === 'saved' ? 'on' : ''} onClick={() => setTab('saved')}>
-          {t.tabSaved}{saved.length > 0 && <span className="count">{saved.length}</span>}
+      {wide && !open && (
+        <button className="panelOpenBtn" onClick={() => setOpen(true)} aria-label={t.showPanel} title={t.showPanel}>
+          <Icon name="panel" /><span>HOS ETA</span>{eta && <b className="num">{eta} <small>{tzShort}</small></b>}
         </button>
-      </div>
+      )}
 
-      {tab === 'calc' ? (
-        <>
-          {msg && <div className="note" role="alert">{msg}</div>}
-
-          <section className="card">
-            <div className="cardTitle">{t.tripTitle}</div>
-            <div key={milesFlash} className={`milesWrap ${milesFlash ? 'flash' : ''}`}>
-              {field('miles', t.milesLeft, '0', { hint: ' mi', num: true })}
+      <aside ref={panelRef} className={`panel snap-${snap}`} aria-label="HOS ETA" hidden={wide && !open}>
+        {!wide && (
+          <div className="grip" {...sheet}>
+            <button className="gripBar" onClick={() => setSnap(snap === 'peek' ? 'half' : snap === 'half' ? 'full' : 'peek')}
+              aria-label={snap === 'full' ? t.collapse : t.expand} aria-expanded={snap !== 'peek'}><span /></button>
+            <div className="peek">
+              {eta ? <b className="num">{eta} <small>{tzShort}</small></b> : <b>HOS ETA</b>}
+              {milesShown && <span className="num">{milesShown} mi</span>}
+              {calc && <span className={`pill ${verdictBad ? 'bad' : 'good'}`}><Icon name={verdictBad ? 'bed' : 'check'} />{verdictBad ? (calc.r.needsRestart ? t.statusRestart : t.statusReset) : t.statusOk}</span>}
             </div>
-            <div className="small">{routeLabel ? `${t.fromMap}: ${routeLabel}` : t.routeHint}</div>
-          </section>
-
-          <section className="card statusSect">
-            <div className="cardTitle">{t.statusTitle}</div>
-            <StatusPicker value={status} onChange={setStatus} />
-            <div key={status} className="statusPanel">
-              {status === 'drive' ? (
-                <div className="row2">
-                  {field('drive', t.driveLeft, '0:00', { hint: t.driveEmptyHint })}
-                  {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleEmptyHint })}
-                </div>
-              ) : (
-                <>
-                  <RestPicker kind={status} minutes={restMin} onChange={(m) => { setRestMin(m); setCalc(null); }}
-                    cycleOut={parsed.cycle === 0} tz={tz.iana} now={now} />
-                  {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleEmptyHint })}
-                </>
-              )}
-              <div className="small hint">{status === 'drive' ? t.driveHint : t.restHint}</div>
-            </div>
-          </section>
-
-          <details className="card more">
-            <summary>
-              <span className="cardTitle">{t.moreSettings}</span>
-              <span className="small">{mode === 'hurry' ? 'Hurry' : 'Normal'} · {speed.trim() || SPEED_PROFILES[mode]} mph{rush ? ' · 🚦' : ''}</span>
-            </summary>
-            <div className="segmented wide">
-              {(['hurry', 'normal'] as Mode[]).map((m) => (
-                <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} aria-pressed={mode === m}>
-                  {m === 'hurry' ? 'Hurry' : 'Normal'} · {SPEED_PROFILES[m]} mph
-                </button>
-              ))}
-            </div>
-            <label className="field">
-              <span className="lbl">{t.avgSpeed}<em>{t.avgSpeedHint(SPEED_PROFILES[mode])}</em></span>
-              <input inputMode="decimal" placeholder={String(SPEED_PROFILES[mode])} value={speed} onChange={(e) => setSpeed(e.target.value)} />
-            </label>
-            <button className={`switchRow ${rush ? 'on' : ''}`} onClick={() => setRush(!rush)} role="switch" aria-checked={rush}>
-              <span className="swText"><b>{t.rushToggle}</b><small>{t.rushHint}</small></span>
-              <span className="sw"><i /></span>
+          </div>
+        )}
+        <header className="phead">
+          <div className="brand">
+            <img src="/icon-64.png" alt="" width="28" height="28" />
+            <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)} {tzShort}</span></div>
+          </div>
+          <nav className="headBtns" aria-label="HOS ETA">
+            <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}>
+              <Icon name="save" /><span>{t.saved}</span>{saved.length > 0 && <span className="count num">{saved.length}</span>}
             </button>
-            {mode === 'normal' && (
-              <div className="row2">
-                <label className="field"><span className="lbl">{t.stopEvery}<em>{t.stopEveryHint}</em></span>
-                  <input inputMode="decimal" value={stopEvery} onChange={(e) => setStopEvery(e.target.value)} /></label>
-                <label className="field"><span className="lbl">{t.stopLen}<em>{t.min}</em></span>
-                  <input inputMode="numeric" value={stopMin} onChange={(e) => setStopMin(e.target.value)} /></label>
-              </div>
-            )}
-          </details>
+            <button className={`iconBtn ${view === 'settings' ? 'on' : ''}`} onClick={() => setView(view === 'settings' ? 'trip' : 'settings')}
+              aria-pressed={view === 'settings'} title={t.settings} aria-label={t.settings}><Icon name="settings" /></button>
+            {wide && <button className="iconBtn" onClick={() => setOpen(false)} title={t.hidePanel} aria-label={t.hidePanel}><Icon name="back" /></button>}
+          </nav>
+        </header>
 
-          {calc && <Result r={calc.r} tz={tz.iana} resting={calc.resting} onBroker={() => setBroker(true)} />}
-        </>
-      ) : (
-        <SavedView saved={saved} tz={tz.iana} onDelete={removeSaved} onCopy={(text) => {
-          navigator.clipboard?.writeText(text).then(() => showToast(t.copied), () => showToast(t.copyFailed));
-        }} />
-      )}
+        <div className="pbody">
+          {view === 'trip' && (
+            <>
+              <RoutePanel milesSlot={milesSlot} onField={onField} />
 
-      {tab === 'calc' && (
-        <div className="bar">
-          <button className={`saveBtn ${calc ? 'ready' : ''} ${fabAnim}`} onClick={onFab} aria-label={t.saveAria} title={t.saveAria}>
-            <img src="/fab.jpg" alt="" draggable={false} />
-            {fabAnim === 'saved'
-              ? <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-              : <svg viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4z" /></svg>}
-          </button>
-          <button className="big primary" onClick={calculate}>{t.calculate}</button>
+              <section className="sect" aria-labelledby="h-driver">
+                <div className="sectHead"><h2 id="h-driver">{t.driverTitle}</h2></div>
+                <StatusPicker value={status} onChange={setStatus} />
+                {status === 'drive' ? (
+                  <div className="row2">
+                    {field('drive', t.driveLeft, '0:00', { hint: t.driveEmptyHint })}
+                    {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleEmptyHint })}
+                  </div>
+                ) : (
+                  <>
+                    <RestPicker kind={status} minutes={restMin} onChange={setRestMin} cycleOut={parsed.cycle === 0} tz={tz.iana} now={now} />
+                    {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleEmptyHint })}
+                  </>
+                )}
+                <div className="hint">{status === 'drive' ? t.driveHint : t.restHint}</div>
+              </section>
+
+              <details className="sect params">
+                <summary>
+                  <span className="sumTitle">{t.moreSettings}</span>
+                  <span className="sumVal num">{mode === 'hurry' ? 'Hurry' : 'Normal'} · {speedShown} mph · {rush ? t.rushOn : t.rushOff}</span>
+                  <Icon name="chevronDown" className="chev" />
+                </summary>
+                <div className="segmented" role="radiogroup" aria-label={t.moreSettings}>
+                  {(['hurry', 'normal'] as Mode[]).map((m) => (
+                    <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
+                      {m === 'hurry' ? 'Hurry' : 'Normal'} · <span className="num">{SPEED_PROFILES[m]} mph</span>
+                    </button>
+                  ))}
+                </div>
+                {field('speed', t.avgSpeed, String(SPEED_PROFILES[mode]), { hint: t.avgSpeedHint(SPEED_PROFILES[mode]), num: true })}
+                <button className={`switchRow ${rush ? 'on' : ''}`} onClick={() => setRush(!rush)} role="switch" aria-checked={rush}>
+                  <Icon name="traffic" />
+                  <span className="swText"><b>{t.rushToggle}</b><small>{t.rushHint}</small></span>
+                  <span className="sw" aria-hidden="true"><i /></span>
+                </button>
+                {mode === 'normal' && (
+                  <div className="row2">
+                    <label className="field"><span className="lbl">{t.stopEvery}<em>{t.stopEveryHint}</em></span>
+                      <input inputMode="decimal" value={stopEvery} onChange={(e) => setStopEvery(e.target.value)} /></label>
+                    <label className="field"><span className="lbl">{t.stopLen}<em>{t.min}</em></span>
+                      <input inputMode="numeric" value={stopMin} onChange={(e) => setStopMin(e.target.value)} /></label>
+                  </div>
+                )}
+              </details>
+
+              <div aria-live="assertive">{(showErrs || calcOn) && hasErrs && <div className="formErr" role="alert"><Icon name="warn" />{t.fixFields}</div>}</div>
+              {calc && !hasErrs && (
+                <ResultView r={calc.r} tzIana={tz.iana} tzShort={tzShort} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} />
+              )}
+              {showStops && route && <StopsList />}
+            </>
+          )}
+          {view === 'saved' && (
+            <SavedView saved={saved} tz={tz.iana} tzShort={tzShort} onBack={() => setView('trip')}
+              onDelete={(id) => { const next = saved.filter((s) => s.id !== id); setSaved(next); persistSaved(next); }}
+              onCopy={(text) => { void navigator.clipboard?.writeText(text).then(() => say(t.copied), () => say(t.copyFailed)); }} />
+          )}
+          {view === 'settings' && (
+            <SettingsView lang={lang} setLang={setLang} tzId={tz.id} setTz={(id) => { setTzId(id); ls.set('tz', id); }} onBack={() => setView('trip')} />
+          )}
         </div>
-      )}
 
-      {sheet && calc && (
-        <SaveSheet
-          etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)}
-          recent={recentOrders}
-          onSave={saveToOrder}
-          onClose={() => setSheet(false)}
-        />
-      )}
+        {view === 'trip' && (
+          <footer className="pfoot">
+            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={t.saveAria}>
+              <img src="/fab.jpg" alt="" draggable={false} />
+              <span className="saveBadge">{saveFx === 'saved' ? <Icon name="check" /> : <Icon name="save" />}</span>
+            </button>
+            {saveFx === 'saved' && <span className="saveFx" aria-hidden="true"><TruckSide /></span>}
+            <button className="primary calcBtn" onClick={calculate}>{t.calculate}</button>
+          </footer>
+        )}
+      </aside>
 
+      {saveSheet && calc && (
+        <SaveSheet etaLabel={`${formatInTz(calc.r.etaMs, tz.iana, locale)} ${tzShort}`} recent={recentOrders} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
+      )}
       {broker && calc && (
-        <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} from={places.from} to={places.to}
-          onClose={() => setBroker(false)} onCopied={() => showToast(t.bkCopied)} />
+        <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} from={start ? cityState(start) : ''} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
+          onClose={() => setBroker(false)} onCopied={() => say(t.bkCopied)} />
       )}
-
-      {toast && (
-        <div className="toast" role="status">
-          <span>{toast.text}</span>
-          {toast.open && <button onClick={() => { setTab('saved'); setToast(null); window.scrollTo({ top: 0 }); }}>{t.open}</button>}
-        </div>
-      )}
-    </div>
-    <aside className="mapSide">
-      <Suspense fallback={<div className="mapLoading" aria-busy="true" />}>
-        <RouteMap tz={tz.iana} plan={mapPlan} onRoute={onRoute} />
-      </Suspense>
-    </aside>
+      <div className="toastWrap" aria-live="polite">
+        {toast && (
+          <div className="toast" role="status">
+            <span>{toast}</span>
+            {toastOpen && <button onClick={() => { setView('saved'); trip.set({ toast: null }); if (!wide) setSnap('full'); }}>{t.open}</button>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-/** Note on entry: shown once per browser session (a reload in the same tab does not show it again). */
+/**
+ * Phone: the panel is a sheet with three heights. Dragging works only on the grip / summary strip,
+ * so the map underneath keeps its own gestures. The bar is also a button (keyboard, one tap).
+ */
+function useSheetDrag(ref: React.RefObject<HTMLElement>, snap: Snap, setSnap: (s: Snap) => void, active: boolean) {
+  const drag = useRef<{ y0: number; t0: number; base: number; id: number; moved: boolean } | null>(null);
+  const offsets = (): Record<Snap, number> => {
+    const h = ref.current?.offsetHeight ?? window.innerHeight;
+    return { full: 0, half: Math.max(0, h - Math.round(window.innerHeight * 0.5)), peek: Math.max(0, h - 132) };
+  };
+  const place = (y: number, animate: boolean) => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.transition = animate ? '' : 'none';
+    el.style.transform = `translate3d(0, ${y}px, 0)`;
+  };
+  useLayoutEffect(() => {
+    if (!active) { if (ref.current) { ref.current.style.transform = ''; ref.current.style.transition = ''; } return; }
+    place(offsets()[snap], true);
+    const onResize = () => place(offsets()[snap], false);
+    window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => { window.removeEventListener('resize', onResize); window.visualViewport?.removeEventListener('resize', onResize); };
+  }, [snap, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  const end = (e: React.PointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || !d.moved) return;
+    const dy = e.clientY - d.y0;
+    const v = dy / Math.max(1, performance.now() - d.t0); // px per ms: a flick moves one step
+    const o = offsets();
+    const y = d.base + dy;
+    let next: Snap = (['full', 'half', 'peek'] as Snap[]).reduce((a, b) => (Math.abs(o[b] - y) < Math.abs(o[a] - y) ? b : a));
+    if (v > 0.5) next = snap === 'full' ? 'half' : 'peek';
+    if (v < -0.5) next = snap === 'peek' ? 'half' : 'full';
+    if (next === snap) place(o[snap], true); else setSnap(next);
+  };
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      drag.current = { y0: e.clientY, t0: performance.now(), base: offsets()[snap], id: e.pointerId, moved: false };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const d = drag.current;
+      if (!d || d.id !== e.pointerId) return;
+      if (!d.moved) {
+        if (Math.abs(e.clientY - d.y0) < 6) return;
+        d.moved = true;
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      }
+      place(Math.min(offsets().peek, Math.max(0, d.base + e.clientY - d.y0)), false);
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    // a drag that ended on the bar must not also count as a tap
+    onClickCapture: (e: React.MouseEvent) => { if (justDragged.current) { e.stopPropagation(); e.preventDefault(); } },
+    onPointerUpCapture: () => { justDragged.current = !!drag.current?.moved; window.setTimeout(() => { justDragged.current = false; }, 0); },
+  };
+}
+const justDragged = { current: false };
+
+/** Note on entry: shown once per browser session. The text is the owner's; only the look changed. */
 const NOPE_URL = 'https://cs7.pikabu.ru/post_img/big/2018/02/23/1/15193380341100179320.jpg';
 
 function Welcome() {
@@ -367,42 +489,52 @@ function Welcome() {
   const close = () => {
     try { sessionStorage.setItem('welcomed', '1'); } catch { /* ignore */ }
     setLeaving(true);
-    window.setTimeout(() => setOpen(false), 320);
+    window.setTimeout(() => setOpen(false), 250);
   };
   return (
     <div className={`welcome ${leaving ? 'out' : ''}`}>
-      <div className="welcomeCard" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <img src="/icon-192.png" alt="" className="welcomeIcon" />
-        <div className="welcomeText">
+      <div className="welcomeCard" role="dialog" aria-modal="true" aria-labelledby="welcome-text">
+        <img src="/icon-192.png" alt="" className="welcomeIcon" width="72" height="72" />
+        <div className="welcomeText" id="welcome-text">
           Ребята, особо не делитесь этим сайтом.<br />
           Эта хуйня сделана афтер аурсом для афтер аурсов.
         </div>
         <div className="welcomeBtns">
-          <button className="big primary" onClick={close} autoFocus>Договор 🤝</button>
-          <button className="big ghost" onClick={() => window.location.assign(NOPE_URL)}>Не, не хочу чото</button>
+          <button className="primary big" onClick={close} autoFocus>Договор<Icon name="check" /></button>
+          <button className="secondary big" onClick={() => window.location.assign(NOPE_URL)}>Не, не хочу чото</button>
         </div>
       </div>
     </div>
   );
 }
 
+/** Focus goes back where it was when a dialog closes. */
+export function useReturnFocus() {
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    return () => { prev?.focus?.(); };
+  }, []);
+}
+
 function SaveSheet(p: { etaLabel: string; recent: string[]; onSave: (order: string) => void; onClose: () => void }) {
   const { t } = useI18n();
+  useReturnFocus();
   const [order, setOrder] = useState('');
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
+  const close = p.onClose;
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') p.onClose(); };
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [p]);
+  }, [close]);
   const ok = order.trim().length > 0;
   return (
     <div className="overlay" onClick={p.onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <div className="grab" />
-        <div className="small">{t.saveThisEta}</div>
-        <div className="sheetEta">{p.etaLabel}</div>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="save-title" onClick={(e) => e.stopPropagation()}>
+        <div className="dlgHead"><h2 id="save-title">{t.saveThisEta}</h2>
+          <button className="iconBtn" onClick={p.onClose} aria-label={t.close} title={t.close}><Icon name="close" /></button></div>
+        <div className="sheetEta num">{p.etaLabel}</div>
         <label className="field">
           <span className="lbl">{t.order}</span>
           <input ref={ref} value={order} autoComplete="off" autoCapitalize="characters" enterKeyHint="done"
@@ -411,16 +543,16 @@ function SaveSheet(p: { etaLabel: string; recent: string[]; onSave: (order: stri
         </label>
         {p.recent.length > 0 && (
           <div className="chips">
-            {p.recent.map((o) => <button key={o} className={o === order ? 'on' : ''} onClick={() => setOrder(o)}>{o}</button>)}
+            {p.recent.map((o) => <button key={o} className={o === order ? 'on' : ''} aria-pressed={o === order} onClick={() => setOrder(o)}>{o}</button>)}
           </div>
         )}
-        <button className="big primary" disabled={!ok} onClick={() => p.onSave(order)}>{t.save}</button>
+        <button className="primary big" disabled={!ok} onClick={() => p.onSave(order)}><Icon name="save" />{t.save}</button>
       </div>
     </div>
   );
 }
 
-function SavedView(p: { saved: SavedEta[]; tz: string; onDelete: (id: string) => void; onCopy: (text: string) => void }) {
+function SavedView(p: { saved: SavedEta[]; tz: string; tzShort: string; onBack: () => void; onDelete: (id: string) => void; onCopy: (text: string) => void }) {
   const { t, locale } = useI18n();
   const [q, setQ] = useState('');
   const groups = useMemo(() => {
@@ -435,38 +567,42 @@ function SavedView(p: { saved: SavedEta[]; tz: string; onDelete: (id: string) =>
     return [...map.values()];
   }, [p.saved, q]);
 
-  if (p.saved.length === 0) {
-    const [a, b] = t.emptySaved.split('\n');
-    return <div className="empty">{a}<br />{b}</div>;
-  }
   return (
-    <section className="savedList">
-      <label className="field"><span className="lbl">{t.searchOrder}</span>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.number} autoComplete="off" /></label>
-      {groups.length === 0 && <div className="empty">{t.nothingFound}</div>}
-      {groups.map((g) => (
-        <div className="group" key={g[0].order.toUpperCase()}>
-          <div className="gh"><b>{g[0].order}</b><span className="small">{t.etaCount(g.length)}</span></div>
-          {g.map((s, i) => (
-            <div className={`entry ${i === 0 ? 'latest' : ''}`} key={s.id}>
-              <div className="e1">{formatInTz(s.etaMs, p.tz, locale)}</div>
-              <div className="small">{t.savedAt(formatInTz(s.savedAtMs, p.tz, locale))}</div>
-              <div className="chipsRow">
-                <span>{Math.round(s.miles)} mi</span>
-                <span>{s.mode === 'hurry' ? 'Hurry' : 'Normal'} · {s.speedMph} mph</span>
-                <span>{t.onRoad(formatHHMM(s.drivingMin))}</span>
-                {s.needsRest && s.resumeAtMs && (
-                  <span className="rest">{t.resumes(s.needsRestart ? t.seg.restart : t.seg.reset, formatTimeInTz(s.resumeAtMs, p.tz, locale))}</span>
-                )}
-              </div>
-              <div className="eActions">
-                <button onClick={() => p.onCopy(`${s.order}: ETA ${formatInTz(s.etaMs, p.tz, locale)}`)}>{t.copy}</button>
-                <DeleteBtn onConfirm={() => p.onDelete(s.id)} />
-              </div>
+    <section className="sect" aria-labelledby="h-saved">
+      <div className="sectHead">
+        <button className="iconBtn" onClick={p.onBack} aria-label={t.back} title={t.back}><Icon name="back" /></button>
+        <h2 id="h-saved">{t.saved}</h2>
+      </div>
+      {p.saved.length === 0 ? (
+        <div className="empty"><Icon name="save" /><b>{t.savedEmptyTitle}</b><span>{t.emptySaved.split('\n')[1]}</span></div>
+      ) : (
+        <>
+          <label className="field search"><Icon name="search" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.searchOrder} aria-label={t.searchOrder} autoComplete="off" /></label>
+          {groups.length === 0 && <div className="empty">{t.nothingFound}</div>}
+          {groups.map((g) => (
+            <div className="group" key={g[0].order.toUpperCase()}>
+              <div className="gh"><b>{g[0].order}</b><span className="muted small">{t.etaCount(g.length)}</span></div>
+              {g.map((s, i) => (
+                <div className={`entry ${i === 0 ? 'latest' : ''}`} key={s.id}>
+                  <div className="e1 num">{formatInTz(s.etaMs, p.tz, locale)} <small>{p.tzShort}</small></div>
+                  <div className="muted small">{t.savedAt(formatInTz(s.savedAtMs, p.tz, locale))}</div>
+                  <div className="chips static">
+                    <span className="num">{Math.round(s.miles)} mi</span>
+                    <span>{s.mode === 'hurry' ? 'Hurry' : 'Normal'} · {s.speedMph} mph</span>
+                    <span className="num">{t.onRoad(formatHHMM(s.drivingMin))}</span>
+                    {s.needsRest && s.resumeAtMs && <span className="bad"><Icon name="bed" />{t.resumes(s.needsRestart ? t.seg.restart : t.seg.reset, formatTimeInTz(s.resumeAtMs, p.tz, locale))}</span>}
+                  </div>
+                  <div className="eActions">
+                    <button className="secondary" onClick={() => p.onCopy(`${s.order}: ETA ${formatInTz(s.etaMs, p.tz, locale)} ${p.tzShort}`)}><Icon name="copy" />{t.copy}</button>
+                    <DeleteBtn onConfirm={() => p.onDelete(s.id)} />
+                  </div>
+                </div>
+              ))}
             </div>
           ))}
-        </div>
-      ))}
+        </>
+      )}
     </section>
   );
 }
@@ -475,74 +611,53 @@ function DeleteBtn({ onConfirm }: { onConfirm: () => void }) {
   const { t } = useI18n();
   const [armed, setArmed] = useState(false);
   useEffect(() => { if (!armed) return; const x = setTimeout(() => setArmed(false), 3000); return () => clearTimeout(x); }, [armed]);
-  return <button className={armed ? 'danger' : ''} onClick={() => (armed ? onConfirm() : setArmed(true))}>{armed ? t.delSure : t.del}</button>;
+  return <button className={`secondary ${armed ? 'danger' : ''}`} onClick={() => (armed ? onConfirm() : setArmed(true))}><Icon name="trash" />{armed ? t.delSure : t.del}</button>;
 }
 
-function Result({ r, tz, resting, onBroker }: { r: EtaResult; tz: string; resting: boolean; onBroker: () => void }) {
-  const { t, locale } = useI18n();
-  // A driver already in the sleeper / off duty first finishes that rest: not a "not enough hours" case.
-  const first = r.segments[0];
-  const finishing = resting && !!first && first.type !== 'drive' && first.type !== 'stop' && first.type !== 'work' && first.milesFromStart === 0;
-  const later = r.segments.filter((x, i) => (x.type === 'reset' || x.type === 'restart') && !(finishing && i === 0));
+function SettingsView({ lang, setLang, tzId, setTz, onBack }: { lang: Lang; setLang: (l: Lang) => void; tzId: string; setTz: (id: string) => void; onBack: () => void }) {
+  const { t } = useI18n();
+  const truck = useTrip((s) => s.truck);
+  const setTruck = (p: Partial<TruckSpec>) => trip.set((s) => ({ truck: { ...s.truck, ...p } }));
+  const num = (id: string, label: string, value: number, unit: string, min: number, max: number, apply: (v: number) => void, step = 1) => (
+    <label className="field">
+      <span className="lbl">{label}<em> · {unit}</em></span>
+      <input id={id} type="number" inputMode="decimal" min={min} max={max} step={step} defaultValue={value} key={value}
+        onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= min && v <= max) apply(v); else e.target.value = String(value); }} />
+    </label>
+  );
   return (
-    <section id="result" className="result">
-      <div className="small">ETA</div>
-      <div className="eta">{formatInTz(r.etaMs, tz, locale)}</div>
-      <button className="brokerBtn" onClick={onBroker}>{t.bkOpen}<i>›</i></button>
-
-      <div className="stats">
-        <div><b>{formatHHMM(r.drivingMin)}</b><span>{t.netDriving}</span></div>
-        <div><b>{formatHHMM(r.totalMin)}</b><span>{t.totalToArrival}</span></div>
-        <div><b>{formatHHMM(r.stopMin)}</b><span>{t.stops}</span></div>
-        <div><b>{formatHHMM(r.restMin)}</b><span>{t.resetRestart}</span></div>
+    <section className="sect" aria-labelledby="h-settings">
+      <div className="sectHead">
+        <button className="iconBtn" onClick={onBack} aria-label={t.back} title={t.back}><Icon name="back" /></button>
+        <h2 id="h-settings">{t.settings}</h2>
       </div>
-
-      {r.arrivals.length > 1 && (
-        <div className="arrList big">
-          {r.arrivals.map((a, i) => (
-            <div key={i} className={`arr ${a.final ? 'final' : a.kind}`}>
-              <i>{a.final ? 'ETA' : a.kind === 'pickup' ? t.pickupShort : t.deliveryShort}</i>
-              <div>
-                <b>{a.final ? t.delivery : a.label}</b>
-                <span>{a.final ? formatInTz(a.arriveMs, tz, locale) : `${t.arrive} ${formatInTz(a.arriveMs, tz, locale)} · ${t.depart} ${formatTimeInTz(a.departMs!, tz, locale)}`}</span>
-              </div>
-            </div>
-          ))}
-          {r.workMin > 0 && <div className="small">{t.workTotal(formatHHMM(r.workMin))}</div>}
-        </div>
-      )}
-
-      {r.trafficMin >= 1 && (
-        <div className="rushNote">🚦 {t.rushDelay(formatHHMM(Math.round(r.trafficMin)), [...new Set(r.segments.filter((x) => x.traffic).map((x) => x.traffic!))].join(', '))}</div>
-      )}
-      {finishing && <div className="note">{t.finishingRest(t.seg[first.type as 'reset' | 'restart'], formatInTz(first.endMs, tz, locale))}</div>}
-      {later.length ? (
-        <div className="alert">
-          {t.notEnough} {later.some((x) => x.type === 'restart') ? t.needRestart : t.needReset}<br />
-          {t.canResume} <b>{formatInTz(later[0].endMs, tz, locale)}</b><br />
-          {t.hoursCover(Math.round(later[0].milesFromStart))}
-        </div>
-      ) : (
-        <div className="ok">{t.enoughHours}</div>
-      )}
-
-      <details className="schedule">
-        <summary>{t.schedule(r.segments.length)}</summary>
-      <ol className="timeline">
-        {r.segments.map((s, i) => (
-          <li key={i} className={s.type}>
-            <div className="t">{formatTimeInTz(s.startMs, tz, locale)}<small>{formatDayInTz(s.startMs, tz, locale)}</small></div>
-            <div className="d">
-              <b>{t.seg[s.type]}</b> · {formatHHMM(s.minutes)}
-              {s.type === 'drive'
-                ? <span>{t.segDrive(Math.round(s.miles), Math.round(s.milesFromStart), Math.round(s.milesFromStart + s.miles))}{s.traffic && <em className="segRush"> · 🚦 {t.rushSeg(s.traffic)}</em>}</span>
-                : <span>{t.segAt(Math.round(s.milesFromStart), Math.round(s.milesToGo))}</span>}
-            </div>
-          </li>
+      <h3>{t.language}</h3>
+      <div className="segmented" role="radiogroup" aria-label={t.language}>
+        {LANGS.map((l) => <button key={l.id} role="radio" aria-checked={l.id === lang} className={l.id === lang ? 'on' : ''} onClick={() => setLang(l.id)}>{l.label}</button>)}
+      </div>
+      <h3>{t.tzEta}</h3>
+      <div className="segmented" role="radiogroup" aria-label={t.tzEta}>
+        {TIMEZONES.map((z) => (
+          <button key={z.id} role="radio" aria-checked={z.id === tzId} className={z.id === tzId ? 'on' : ''} onClick={() => setTz(z.id)}>
+            <b>{z.id.toUpperCase()}</b> <small>{z.name}</small>
+          </button>
         ))}
-      </ol>
-      </details>
-      <div className="small">{t.speedUsed(r.speedMph)}</div>
+      </div>
+      <h3>{t.truckTitle}</h3>
+      <div className="row2">
+        {num('tr-h', t.heightFt, +(truck.heightIn / 12).toFixed(2), 'ft', 7, 15, (v) => setTruck({ heightIn: Math.round(v * 12) }), 0.01)}
+        {num('tr-w', t.widthIn, truck.widthIn, 'in', 84, 120, (v) => setTruck({ widthIn: v }))}
+        {num('tr-l', t.lengthFt, truck.lengthFt, 'ft', 20, 120, (v) => setTruck({ lengthFt: v }))}
+        {num('tr-g', t.weightLb, truck.weightLb, 'lb', 5000, 200000, (v) => setTruck({ weightLb: v }), 500)}
+        {num('tr-a', t.axles, truck.axles, '#', 2, 12, (v) => setTruck({ axles: Math.round(v) }))}
+      </div>
+      <div className="muted small num">{Math.floor(truck.heightIn / 12)}′{truck.heightIn % 12}″ · {truck.widthIn}″ · {truck.lengthFt}′ · {truck.weightLb.toLocaleString('en-US')} lb · {truck.axles} axles</div>
+      <button className={`switchRow ${truck.hazmat ? 'on' : ''}`} onClick={() => setTruck({ hazmat: !truck.hazmat })} role="switch" aria-checked={truck.hazmat}>
+        <Icon name="warn" /><span className="swText"><b>{t.hazmat}</b></span><span className="sw" aria-hidden="true"><i /></span>
+      </button>
+      <div className="hint"><Icon name="info" />{t.truckNote}</div>
+      <button className="textBtn" onClick={() => trip.set({ truck: DEFAULT_TRUCK })}><Icon name="retry" />{t.resetTruck}</button>
+      <div className="muted small">{t.pureDriving(TRUCK_MPH)}</div>
     </section>
   );
 }

@@ -1,0 +1,195 @@
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { formatDayInTz, formatHHMM, formatInTz, formatTimeInTz, type EtaResult } from '@hos/engine';
+import { useI18n } from './i18n';
+import { Icon } from './icons';
+import { iconFor } from './weather';
+import { BRAND_TAG } from './stopsData';
+import { reducedMotion, TruckSide } from './truck';
+import { focusOn, trip, useTrip } from './trip';
+
+/** ETA first and biggest, the hours verdict next to it, everything else below. */
+export function ResultView({ r, tzIana, tzShort, resting, updating, onBroker }: {
+  r: EtaResult; tzIana: string; tzShort: string; resting: boolean; updating: boolean; onBroker: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const first = r.segments[0];
+  const finishing = resting && !!first && first.type !== 'drive' && first.type !== 'stop' && first.type !== 'work' && first.milesFromStart === 0;
+  const later = r.segments.filter((x, i) => (x.type === 'reset' || x.type === 'restart') && !(finishing && i === 0));
+  const restart = later.some((x) => x.type === 'restart');
+  const verdict = later.length ? (restart ? t.statusRestart : t.statusReset) : finishing ? t.statusFinishing : t.statusOk;
+  const wx = useTrip((s) => s.wx);
+  const along = useTrip((s) => s.along.list);
+  const hasRoute = useTrip((s) => !!s.routes[s.sel]);
+  const hazards = wx.points.filter((p) => p.hazard);
+
+  return (
+    <section className={`result ${updating ? 'updating' : ''}`} aria-labelledby="h-eta">
+      <div className="etaHead">
+        <h2 id="h-eta" className="visually-hidden">{t.resultTitle}</h2>
+        <div className="etaBig num" aria-live="polite" aria-atomic="true">
+          <span className="etaLbl">ETA</span>
+          {formatInTz(r.etaMs, tzIana, locale)}
+          <span className="tzTag">{tzShort}</span>
+        </div>
+        <div className={`verdict ${later.length ? 'bad' : 'good'}`} role="status">
+          <Icon name={later.length ? 'bed' : 'check'} />{verdict}
+          {updating && <span className="upd"><span className="spin" aria-hidden="true" />{t.updating}</span>}
+        </div>
+      </div>
+
+      <TripBar r={r} />
+
+      <div className="stats">
+        <div><b className="num">{formatHHMM(r.drivingMin)}</b><span>{t.netDriving}</span></div>
+        <div><b className="num">{formatHHMM(r.totalMin)}</b><span>{t.totalToArrival}</span></div>
+        <div><b className="num">{formatHHMM(r.stopMin)}</b><span>{t.stops}</span></div>
+        <div><b className="num">{formatHHMM(r.restMin)}</b><span>{t.resetRestart}</span></div>
+      </div>
+
+      {r.arrivals.length > 1 && (
+        <div className="arrList">
+          {r.arrivals.map((a, i) => (
+            <div key={i} className={`arr ${a.final ? 'final' : a.kind}`}>
+              <i>{a.final ? 'ETA' : a.kind === 'pickup' ? t.pickupShort : t.deliveryShort}</i>
+              <div>
+                <b>{a.final ? t.delivery : a.label}</b>
+                <span className="num">{a.final ? `${formatInTz(a.arriveMs, tzIana, locale)} ${tzShort}` : `${t.arrive} ${formatInTz(a.arriveMs, tzIana, locale)} · ${t.depart} ${formatTimeInTz(a.departMs!, tzIana, locale)} ${tzShort}`}</span>
+              </div>
+            </div>
+          ))}
+          {r.workMin > 0 && <div className="muted small">{t.workTotal(formatHHMM(r.workMin))}</div>}
+        </div>
+      )}
+
+      {r.trafficMin >= 1 && (
+        <div className="note"><Icon name="traffic" />{t.rushDelay(formatHHMM(Math.round(r.trafficMin)), [...new Set(r.segments.filter((x) => x.traffic).map((x) => x.traffic!))].join(', '))}</div>
+      )}
+      {finishing && <div className="note"><Icon name="bed" />{t.finishingRest(t.seg[first.type as 'reset' | 'restart'], `${formatInTz(first.endMs, tzIana, locale)} ${tzShort}`)}</div>}
+      {later.length > 0 && (
+        <div className="alert">
+          <b>{t.notEnough}</b> {restart ? t.needRestart : t.needReset}
+          <div className="num">{t.canResume} {formatInTz(later[0].endMs, tzIana, locale)} {tzShort}. {t.hoursCover(Math.round(later[0].milesFromStart))}</div>
+        </div>
+      )}
+
+      {later.length > 0 && along.length > 0 && (
+        <details className="more">
+          <summary><Icon name="bed" />{t.resetStops}</summary>
+          {later.map((seg, i) => {
+            const near = along.filter((s) => s.mile >= seg.milesFromStart - 40 && s.mile <= seg.milesFromStart + 3)
+              .sort((a, b) => (a.brand === 'other' ? 1 : 0) - (b.brand === 'other' ? 1 : 0) || b.mile - a.mile).slice(0, 3);
+            return (
+              <div key={i} className="restBlock">
+                <div className="small num">{t.resetAt(t.seg[seg.type as 'reset' | 'restart'], `${formatTimeInTz(seg.startMs, tzIana, locale)} ${formatDayInTz(seg.startMs, tzIana, locale)}`, Math.round(seg.milesFromStart))}</div>
+                {!near.length && <div className="muted small">{t.noStops}</div>}
+                {near.map((s) => (
+                  <button key={s.id} className="miniStop" onClick={() => { trip.set({ hi: s.id, showStops: true }); focusOn(s.lat, s.lon, 13.5); }}>
+                    <span className={`brandTag ${s.brand}`}>{BRAND_TAG[s.brand]}</span><b>{s.name}</b><span className="num">{t.mileAt(Math.round(s.mile))}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </details>
+      )}
+
+      <details className="more">
+        <summary><Icon name="clock" />{t.schedule(r.segments.length)}</summary>
+        <ol className="timeline">
+          {r.segments.map((s, i) => (
+            <li key={i} className={s.type}>
+              <div className="t num">{formatTimeInTz(s.startMs, tzIana, locale)}<small>{formatDayInTz(s.startMs, tzIana, locale)}</small></div>
+              <div className="d">
+                <b>{s.type === 'reset' || s.type === 'restart' ? <Icon name="bed" /> : s.type === 'stop' ? <Icon name="coffee" /> : s.type === 'work' ? <Icon name="pickup" /> : <Icon name="wheel" />}{t.seg[s.type]}</b> · <span className="num">{formatHHMM(s.minutes)}</span>
+                {s.type === 'drive'
+                  ? <span className="num">{t.segDrive(Math.round(s.miles), Math.round(s.milesFromStart), Math.round(s.milesFromStart + s.miles))}{s.traffic && <em className="segRush"> · {t.rushSeg(s.traffic)}</em>}</span>
+                  : <span className="num">{t.segAt(Math.round(s.milesFromStart), Math.round(s.milesToGo))}</span>}
+              </div>
+            </li>
+          ))}
+        </ol>
+        <div className="muted small">{t.speedUsed(r.speedMph)}</div>
+      </details>
+
+      {hasRoute && (
+        <details className="more">
+          <summary>
+            <Icon name="cloud" />{t.weather}
+            {wx.state === 'ok' && (hazards.length + wx.alerts.length > 0
+              ? <em className="bad"> · {t.hazards(hazards.length + wx.alerts.length)}</em>
+              : <em className="good"> · OK</em>)}
+          </summary>
+          {wx.state === 'loading' && <div className="status"><span className="spin" aria-hidden="true" />{t.weatherLoading}</div>}
+          {wx.state === 'fail' && <div className="hint">{t.weatherFailed}</div>}
+          {wx.state === 'ok' && !hazards.length && !wx.alerts.length && <div className="hint good"><Icon name="check" />{t.weatherOk}</div>}
+          {hazards.map((p, i) => (
+            <button key={i} className="miniStop" onClick={() => focusOn(p.lat, p.lon, 9)}>
+              <Icon name={iconFor(p)} />
+              <b>{t.wx[p.kind]} · {p.tempF}°F · {p.windMph} mph</b><span className="num">{formatInTz(p.atMs, tzIana, locale)} · {Math.round(p.mile)} mi</span>
+            </button>
+          ))}
+          {wx.alerts.length > 0 && <div className="small">{t.nwsAlerts}</div>}
+          {wx.alerts.slice(0, 4).map((a) => (
+            <div key={a.id} className={`alertItem ${a.severity.toLowerCase()}`}>
+              <b><Icon name="warn" />{a.event}</b><span>{a.area}{a.endsMs ? ` · ${t.until(formatInTz(a.endsMs, tzIana, locale))}` : ''}</span>
+            </div>
+          ))}
+          {wx.alerts.length > 4 && <div className="muted small">+{wx.alerts.length - 4}</div>}
+          {(hazards.length > 0 || wx.alerts.length > 0) && <div className="muted small">{t.mayDelay}</div>}
+          {wx.beyond && <div className="muted small">{t.weatherBeyond}</div>}
+        </details>
+      )}
+
+      <div className="resActions">
+        <button className="secondary" onClick={onBroker}><Icon name="message" />{t.bkOpen}</button>
+        {hasRoute && <button className="secondary" onClick={() => trip.set((s) => ({ playing: !s.playing }))}><Icon name="play" />{t.playTrip}</button>}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The trip as one line from now to the delivery: driving, stops, loading, rests (bed icons).
+ * The truck drives it once and stops at the end; no loop. Reduced motion: it is just there.
+ */
+function TripBar({ r }: { r: EtaResult }) {
+  const { t } = useI18n();
+  const t0 = r.segments[0]?.startMs ?? r.etaMs;
+  const span = Math.max(1, r.etaMs - t0);
+  const parts = useMemo(() => r.segments.map((s) => ({ s, x: ((s.startMs - t0) / span) * 100, w: ((s.endMs - s.startMs) / span) * 100 })), [r, t0, span]);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const truckRef = useRef<HTMLDivElement>(null);
+  const key = `${r.etaMs}|${r.segments.length}`;
+
+  useLayoutEffect(() => {
+    const track = trackRef.current, truck = truckRef.current;
+    if (!track || !truck) return;
+    const end = Math.max(0, track.clientWidth - truck.clientWidth);
+    truck.style.transform = `translateX(${end}px)`;
+    if (reducedMotion() || document.hidden || !truck.animate) return;
+    const a = truck.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${end}px)` }], { duration: 1500, easing: 'cubic-bezier(.4,0,.2,1)' });
+    return () => a.cancel();
+  }, [key]);
+  // the end position follows the width (panel resized)
+  useEffect(() => {
+    const track = trackRef.current, truck = truckRef.current;
+    if (!track || !truck || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => { truck.style.transform = `translateX(${Math.max(0, track.clientWidth - truck.clientWidth)}px)`; });
+    ro.observe(track);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <div className="tripBar" aria-hidden="true">
+      <div className="tbTruck" ref={trackRef}><div ref={truckRef} className="tbTruckIn"><TruckSide /></div></div>
+      <div className="tbTrack">
+        {parts.map(({ s, x, w }, i) => (
+          <span key={i} className={`tbSeg ${s.type}`} style={{ left: `${x}%`, width: `${Math.max(w, s.type === 'drive' ? 0 : 0.8)}%` }}>
+            {(s.type === 'reset' || s.type === 'restart') && w > 3 && <Icon name="bed" />}
+          </span>
+        ))}
+      </div>
+      <div className="tbLegend"><span><i className="tbKey drive" />{t.seg.drive}</span><span><i className="tbKey reset" />{t.legendReset}</span><span><i className="tbKey stop" />{t.legendStop}</span></div>
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatInTz, TIMEZONES } from '@hos/engine';
 import { useI18n } from './i18n';
+import { Icon } from './icons';
 import { zoneOfPlace } from './states';
 
 type Kind = 'late' | 'ontime';
@@ -66,24 +67,25 @@ export function BrokerSheet({ etaMs, tzId, from, to, onClose, onCopied }: {
   // Rendered on <body> so nothing on the page (the map card) can sit above it.
   return createPortal(
     <div className="overlay" onClick={onClose}>
-      <div className="sheet broker" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div className="sheet broker" role="dialog" aria-modal="true" aria-label={t.bkOpen} onClick={(e) => e.stopPropagation()}>
         <div className="grab" />
+        <button className="iconBtn sheetClose" onClick={onClose} aria-label={t.close} title={t.close}><Icon name="close" /></button>
         {!kind ? (
           <div className="bkStep" key="pick">
             <div className="bkTitle">{t.bkQuestion}</div>
             <div className="bkChoice">
               <button className="late" onClick={() => setKind('late')}>
-                <span className="bkIco">⏰</span><b>{t.bkLate}</b><small>{t.bkLateSub}</small>
+                <span className="bkIco"><Icon name="clock" /></span><b>{t.bkLate}</b><small>{t.bkLateSub}</small>
               </button>
               <button className="ontime" onClick={() => setKind('ontime')}>
-                <span className="bkIco">✅</span><b>{t.bkOnTime}</b><small>{t.bkOnTimeSub}</small>
+                <span className="bkIco"><Icon name="check" /></span><b>{t.bkOnTime}</b><small>{t.bkOnTimeSub}</small>
               </button>
             </div>
           </div>
         ) : (
           <div className="bkStep" key="edit">
             <div className="bkHead">
-              <button className="bkBack" onClick={() => { setKind(null); setEdited(false); }} aria-label={t.bkBack}>‹</button>
+              <button className="bkBack" onClick={() => { setKind(null); setEdited(false); }} aria-label={t.bkBack} title={t.bkBack}><Icon name="back" /></button>
               <span className={`bkTag ${kind}`}>{kind === 'late' ? t.bkLate : t.bkOnTime}</span>
               <div className="bkSwitch">
                 <button className={kind === 'late' ? 'on late' : ''} onClick={() => { setKind('late'); setEdited(false); }}>Late</button>
@@ -109,10 +111,10 @@ export function BrokerSheet({ etaMs, tzId, from, to, onClose, onCopied }: {
               <textarea value={text} rows={8} onChange={(e) => { setText(e.target.value); setEdited(true); }} /></label>
 
             <div className="bkSend">
-              <button className="primary" onClick={copy}>📋 {t.copy}</button>
-              <a className="bkBtn tg" href={`https://t.me/share/url?url=%20&text=${enc(text)}`} target="_blank" rel="noreferrer">Telegram</a>
-              <a className="bkBtn wa" href={`https://wa.me/?text=${enc(text)}`} target="_blank" rel="noreferrer">WhatsApp</a>
-              <a className="bkBtn em" href={`mailto:?subject=${enc(subject)}&body=${enc(text)}`}>Email</a>
+              <button className="primary" onClick={copy}><Icon name="copy" />{t.copy}</button>
+              <a className="bkBtn tg" href={`https://t.me/share/url?url=%20&text=${enc(text)}`} target="_blank" rel="noreferrer"><Icon name="message" />Telegram</a>
+              <a className="bkBtn wa" href={`https://wa.me/?text=${enc(text)}`} target="_blank" rel="noreferrer"><Icon name="message" />WhatsApp</a>
+              <a className="bkBtn em" href={`mailto:?subject=${enc(subject)}&body=${enc(text)}`}><Icon name="message" />Email</a>
             </div>
           </div>
         )}
