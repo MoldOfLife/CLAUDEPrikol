@@ -5,6 +5,19 @@
 import { compareAddress, sameStreet, type ParsedAddress } from './addressMatch';
 import { meters, PRECISION_RANK, type P } from './precise';
 import { memGet, memPut, shared, storeGet, storePut } from './routeCache';
+import { cleanText } from './safe';
+
+const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+/** Saved answers are checked like fresh ones before use. */
+function okBuilding(b: any): BuildingHit | null {
+  if (!b || !num(b.lat, -90, 90) || !num(b.lon, -180, 180) || (b.precision !== 'building' && b.precision !== 'point')) return null;
+  const ring = Array.isArray(b.footprint) && b.footprint.length <= MAX_RING && b.footprint.every((c: any) => Array.isArray(c) && num(c[0], -180, 180) && num(c[1], -90, 90)) ? b.footprint : undefined;
+  return { lat: b.lat, lon: b.lon, precision: b.precision, footprint: ring };
+}
+function okAccess(a: any): Access | null {
+  return a && num(a.lat, -90, 90) && num(a.lon, -180, 180) ? { lat: a.lat, lon: a.lon, road: cleanText(a.road, 80) } : null;
+}
+
 
 // ---- building lookup in OpenStreetMap ----
 
@@ -119,8 +132,8 @@ const DAY = 24 * 3_600_000;
 export async function findBuilding(p: P, want: ParsedAddress, signal?: AbortSignal): Promise<BuildingHit | null> {
   if (!want.number || !want.street || !NUM_RE.test(want.number)) return null;
   const key = `${want.number}|${want.street}|${want.zip ?? ''}|${p.lat.toFixed(6)},${p.lon.toFixed(6)}|${p.precision ?? ''}`;
-  const hit = memGet<{ b: BuildingHit | null }>(`b|${key}`) ?? storeGet<{ b: BuildingHit | null }>('buildings', key, DAY);
-  if (hit) return hit.b;
+  const hit = memGet<{ b: BuildingHit | null }>(`b|${key}`) ?? storeGet<{ b: unknown }>('buildings', key, DAY);
+  if (hit) return okBuilding(hit.b);
   return shared(`b|${key}`, async (sig) => {
     const R = p.precision === 'range' || p.precision === 'street' ? 350 : 150;
     const q = `[out:json][timeout:10];nwr["addr:housenumber"="${want.number}"](around:${R},${p.lat.toFixed(6)},${p.lon.toFixed(6)})->.a;`
@@ -150,8 +163,8 @@ type Access = { lat: number; lon: number; road: string };
 
 export async function findAccess(p: { lat: number; lon: number }, street: string | undefined, signal?: AbortSignal): Promise<Access | null> {
   const key = `${p.lat.toFixed(6)},${p.lon.toFixed(6)}|${street ?? ''}`;
-  const hit = memGet<{ a: Access | null }>(`a|${key}`) ?? storeGet<{ a: Access | null }>('access', key, DAY);
-  if (hit) return hit.a;
+  const hit = memGet<{ a: Access | null }>(`a|${key}`) ?? storeGet<{ a: unknown }>('access', key, DAY);
+  if (hit) return okAccess(hit.a);
   return shared(`a|${key}`, async (sig) => {
     try {
       const r = await fetch(`https://router.project-osrm.org/nearest/v1/driving/${p.lon.toFixed(6)},${p.lat.toFixed(6)}?number=8`, { signal: timeoutSignal(sig, 5000) });
