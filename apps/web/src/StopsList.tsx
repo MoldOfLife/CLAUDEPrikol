@@ -96,6 +96,7 @@ export function StopsList() {
           <h3>{t.bestRest}</h3>
           {!planOk ? <div className="hint">{t.calcForBest}</div>
             : !picks?.rest ? <div className="hint good"><Icon name="check" />{t.noRestNeeded}</div>
+              : picks.rest.milesFromStart < 1 ? <div className="hint bad"><Icon name="bed" />{t.restNow}</div>
               : picks.best.length ? <><div className="muted small">{t.bestRestHint}</div>{picks.best.map((s) => row(s, true))}</>
                 : <div className="hint bad"><Icon name="warn" />{t.stopsFilterEmpty}</div>}
         </div>

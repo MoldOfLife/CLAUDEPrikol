@@ -147,7 +147,7 @@ describe('stop data', () => {
     const coords: [number, number][] = [];
     for (let i = 0; i <= 20000; i++) coords.push([35, -118 + (40 * i) / 20000]);
     const line = simplifyLine(coords);
-    expect(line.length).toBeLessThanOrEqual(220);
+    expect(line.length).toBeLessThanOrEqual(180);
     const q = overpassQuery(line);
     expect(q.match(/\[out:json\]/g)).toHaveLength(1);
     expect(q).toContain('highway"="rest_area"');

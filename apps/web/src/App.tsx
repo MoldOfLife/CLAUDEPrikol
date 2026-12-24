@@ -13,11 +13,11 @@ import { DICTS, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type La
 import { Icon } from './icons';
 import { RoutePanel } from './RoutePanel';
 import { StopsList } from './StopsList';
-import { ResultView } from './ResultView';
+import { ResultView, splitZone } from './ResultView';
 import { cityState, short } from './PlaceInput';
 import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
-import { TruckSide } from './truck';
+import { reducedMotion, TruckSide } from './truck';
 import { trip, useTrip } from './trip';
 import { useTripEffects } from './tripEffects';
 
@@ -53,7 +53,6 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(i); }, []);
   const [tzId, setTzId] = useState(ls.get('tz', 'pt'));
   const tz = TIMEZONES.find((z) => z.id === tzId) ?? TIMEZONES[0];
-  const tzShort = tz.id.toUpperCase();
   useEffect(() => { trip.set({ tz: tz.iana }); }, [tz.iana]);
 
   const [view, setView] = useState<View>('trip');
@@ -166,6 +165,14 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setCalcOn(true);
     setCalc(compute());
     if (!wide) setSnap('half');
+    // the answer comes into view (and the screen reader reads it from the live region)
+    // (only the panel's own list scrolls: scrollIntoView would also shift the whole fixed layout)
+    window.setTimeout(() => {
+      const body = document.querySelector('.pbody'), res = document.querySelector('.result');
+      if (!body || !res) return;
+      const top = body.scrollTop + res.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+      body.scrollTo({ top, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    }, 60);
   }
 
   // after the first calculation the ETA follows every change by itself;
@@ -229,7 +236,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (!el) return;
     const report = () => {
       const r = el.getBoundingClientRect();
-      trip.set({ inset: wide ? { left: open ? Math.round(r.right) : 0, bottom: 0 } : { left: 0, bottom: Math.max(0, Math.round(window.innerHeight - r.top)) } });
+      if (wide) trip.set({ inset: { left: open ? Math.round(r.right) : 0, bottom: 0 } }); // phones: set by the sheet itself
     };
     report();
     const ro = new ResizeObserver(report);
@@ -277,6 +284,18 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const verdictBad = calc ? calc.r.segments.some((x, i) => (x.type === 'reset' || x.type === 'restart') && !(calc.resting && i === 0)) : false;
   const milesShown = manual ? vals.miles : route ? String(Math.round(route.miles)) : '';
 
+  // the Calculate button: in the panel on desktop, pinned to the bottom of the screen on phones
+  const footer = view === 'trip' && (
+          <footer className="pfoot">
+            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={t.saveAria}>
+              <img src="/fab.jpg" alt="" draggable={false} />
+              <span className="saveBadge">{saveFx === 'saved' ? <Icon name="check" /> : <Icon name="save" />}</span>
+            </button>
+            {saveFx === 'saved' && <span className="saveFx" aria-hidden="true"><TruckSide /></span>}
+            <button className="primary calcBtn" onClick={calculate}>{t.calculate}</button>
+          </footer>
+  );
+
   return (
     <div className={`shell ${wide ? 'wide' : 'narrow'} ${open || !wide ? 'panelOpen' : 'panelClosed'}`}>
       <main className="mapArea" aria-label="Map">
@@ -288,7 +307,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
       {wide && !open && (
         <button className="panelOpenBtn" onClick={() => setOpen(true)} aria-label={t.showPanel} title={t.showPanel}>
-          <Icon name="panel" /><span>HOS ETA</span>{eta && <b className="num">{eta} <small>{tzShort}</small></b>}
+          <Icon name="panel" /><span>HOS ETA</span>{eta && <b className="num">{splitZone(eta)[0]} <small>{splitZone(eta)[1]}</small></b>}
         </button>
       )}
 
@@ -298,7 +317,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <button className="gripBar" onClick={() => setSnap(snap === 'peek' ? 'half' : snap === 'half' ? 'full' : 'peek')}
               aria-label={snap === 'full' ? t.collapse : t.expand} aria-expanded={snap !== 'peek'}><span /></button>
             <div className="peek">
-              {eta ? <b className="num">{eta} <small>{tzShort}</small></b> : <b>HOS ETA</b>}
+              {eta ? <b className="num">{splitZone(eta)[0]} <small>{splitZone(eta)[1]}</small></b> : <b className="muted">ETA —</b>}
               {milesShown && <span className="num">{milesShown} mi</span>}
               {calc && <span className={`pill ${verdictBad ? 'bad' : 'good'}`}><Icon name={verdictBad ? 'bed' : 'check'} />{verdictBad ? (calc.r.needsRestart ? t.statusRestart : t.statusReset) : t.statusOk}</span>}
             </div>
@@ -307,7 +326,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <header className="phead">
           <div className="brand">
             <img src="/icon-64.png" alt="" width="28" height="28" />
-            <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)} {tzShort}</span></div>
+            <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)}</span></div>
           </div>
           <nav className="headBtns" aria-label="HOS ETA">
             <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}>
@@ -372,13 +391,13 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
               <div aria-live="assertive">{(showErrs || calcOn) && hasErrs && <div className="formErr" role="alert"><Icon name="warn" />{t.fixFields}</div>}</div>
               {calc && !hasErrs && (
-                <ResultView r={calc.r} tzIana={tz.iana} tzShort={tzShort} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} />
+                <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} />
               )}
               {showStops && route && <StopsList />}
             </>
           )}
           {view === 'saved' && (
-            <SavedView saved={saved} tz={tz.iana} tzShort={tzShort} onBack={() => setView('trip')}
+            <SavedView saved={saved} tz={tz.iana} onBack={() => setView('trip')}
               onDelete={(id) => { const next = saved.filter((s) => s.id !== id); setSaved(next); persistSaved(next); }}
               onCopy={(text) => { void navigator.clipboard?.writeText(text).then(() => say(t.copied), () => say(t.copyFailed)); }} />
           )}
@@ -387,20 +406,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           )}
         </div>
 
-        {view === 'trip' && (
-          <footer className="pfoot">
-            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={t.saveAria}>
-              <img src="/fab.jpg" alt="" draggable={false} />
-              <span className="saveBadge">{saveFx === 'saved' ? <Icon name="check" /> : <Icon name="save" />}</span>
-            </button>
-            {saveFx === 'saved' && <span className="saveFx" aria-hidden="true"><TruckSide /></span>}
-            <button className="primary calcBtn" onClick={calculate}>{t.calculate}</button>
-          </footer>
-        )}
+        {wide && footer}
       </aside>
+      {!wide && footer}
 
       {saveSheet && calc && (
-        <SaveSheet etaLabel={`${formatInTz(calc.r.etaMs, tz.iana, locale)} ${tzShort}`} recent={recentOrders} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
+        <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
       )}
       {broker && calc && (
         <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} from={start ? cityState(start) : ''} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
@@ -426,13 +437,17 @@ function useSheetDrag(ref: React.RefObject<HTMLElement>, snap: Snap, setSnap: (s
   const drag = useRef<{ y0: number; t0: number; base: number; id: number; moved: boolean } | null>(null);
   const offsets = (): Record<Snap, number> => {
     const h = ref.current?.offsetHeight ?? window.innerHeight;
-    return { full: 0, half: Math.max(0, h - Math.round(window.innerHeight * 0.5)), peek: Math.max(0, h - 132) };
+    const foot = document.querySelector<HTMLElement>('.shell.narrow > .pfoot')?.offsetHeight ?? 76;
+    const grip = ref.current?.querySelector<HTMLElement>('.grip')?.offsetHeight ?? 80;
+    return { full: 0, half: Math.max(0, h - Math.round(window.innerHeight * 0.5)), peek: Math.max(0, h - grip - foot) };
   };
   const place = (y: number, animate: boolean) => {
     const el = ref.current;
     if (!el) return;
     el.style.transition = animate ? '' : 'none';
     el.style.transform = `translate3d(0, ${y}px, 0)`;
+    // how much of the map the sheet covers once it settles (the map frames routes above it)
+    if (animate) trip.set({ inset: { left: 0, bottom: Math.max(0, Math.round(window.innerHeight - el.offsetTop - y)) } });
   };
   useLayoutEffect(() => {
     if (!active) { if (ref.current) { ref.current.style.transform = ''; ref.current.style.transition = ''; } return; }
@@ -552,7 +567,7 @@ function SaveSheet(p: { etaLabel: string; recent: string[]; onSave: (order: stri
   );
 }
 
-function SavedView(p: { saved: SavedEta[]; tz: string; tzShort: string; onBack: () => void; onDelete: (id: string) => void; onCopy: (text: string) => void }) {
+function SavedView(p: { saved: SavedEta[]; tz: string; onBack: () => void; onDelete: (id: string) => void; onCopy: (text: string) => void }) {
   const { t, locale } = useI18n();
   const [q, setQ] = useState('');
   const groups = useMemo(() => {
@@ -585,7 +600,7 @@ function SavedView(p: { saved: SavedEta[]; tz: string; tzShort: string; onBack: 
               <div className="gh"><b>{g[0].order}</b><span className="muted small">{t.etaCount(g.length)}</span></div>
               {g.map((s, i) => (
                 <div className={`entry ${i === 0 ? 'latest' : ''}`} key={s.id}>
-                  <div className="e1 num">{formatInTz(s.etaMs, p.tz, locale)} <small>{p.tzShort}</small></div>
+                  <div className="e1 num">{splitZone(formatInTz(s.etaMs, p.tz, locale))[0]} <small>{splitZone(formatInTz(s.etaMs, p.tz, locale))[1]}</small></div>
                   <div className="muted small">{t.savedAt(formatInTz(s.savedAtMs, p.tz, locale))}</div>
                   <div className="chips static">
                     <span className="num">{Math.round(s.miles)} mi</span>
@@ -594,7 +609,7 @@ function SavedView(p: { saved: SavedEta[]; tz: string; tzShort: string; onBack: 
                     {s.needsRest && s.resumeAtMs && <span className="bad"><Icon name="bed" />{t.resumes(s.needsRestart ? t.seg.restart : t.seg.reset, formatTimeInTz(s.resumeAtMs, p.tz, locale))}</span>}
                   </div>
                   <div className="eActions">
-                    <button className="secondary" onClick={() => p.onCopy(`${s.order}: ETA ${formatInTz(s.etaMs, p.tz, locale)} ${p.tzShort}`)}><Icon name="copy" />{t.copy}</button>
+                    <button className="secondary" onClick={() => p.onCopy(`${s.order}: ETA ${formatInTz(s.etaMs, p.tz, locale)}`)}><Icon name="copy" />{t.copy}</button>
                     <DeleteBtn onConfirm={() => p.onDelete(s.id)} />
                   </div>
                 </div>

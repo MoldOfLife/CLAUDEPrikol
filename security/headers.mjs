@@ -11,13 +11,13 @@ export const CONNECT_HOSTS = [
   'https://basemap.nationalmap.gov', // satellite detail: USGS imagery (US public domain)
   'https://api.maptiler.com', // satellite: MapTiler, only used when a key is set
   'https://server.arcgisonline.com', // backup street map if OpenFreeMap is down
-  'https://router.project-osrm.org', // routes
+  'https://router.project-osrm.org', // routes: browser fallback when /api/route is missing
   'https://nominatim.openstreetmap.org', // address search
   'https://photon.komoot.io', // place search
   'https://geocoding-api.open-meteo.com', // city search backup
   'https://api.open-meteo.com', // weather
   'https://api.weather.gov', // weather alerts
-  'https://overpass-api.de', 'https://maps.mail.ru', 'https://overpass.kumi.systems', // truck stops
+  'https://overpass-api.de', 'https://maps.mail.ru', // truck stops (OpenStreetMap)
 ];
 
 export const IMG_HOSTS = ['https://tiles.openfreemap.org', 'https://tiles.maps.eox.at', 'https://basemap.nationalmap.gov', 'https://api.maptiler.com', 'https://server.arcgisonline.com'];

@@ -20,8 +20,10 @@ import { bearing, reducedMotion, TRUCK_TOP_SVG, turnToward } from './truck';
 import { flash, setStart, setStopPlace, trip, useTrip } from './trip';
 
 const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 49.4]]; // [lon, lat]
-/** The map never leaves the USA: panning stops a little past the borders. */
-const US_MAX: [[number, number], [number, number]] = [[-138, 17], [-52, 56]];
+
+
+// North America and the ocean around it: tight bounds pinned the centre on tall phones, so they are loose
+const US_MAX: [[number, number], [number, number]] = [[-179.9, -60], [0, 84]]; // MapLibre misreads a west edge past -180
 const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Search OSM Nominatim, US Census · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
 type LL = [number, number]; // [lat, lon], like the rest of the app
 
@@ -160,7 +162,8 @@ export function MapView() {
         container: boxRef.current!,
         style: STYLE_URL, transformStyle: tweakStyle,
         bounds: LOWER48, fitBoundsOptions: { padding: 30 },
-        maxBounds: US_MAX, minZoom: 3.2, maxZoom: 18.5, maxPitch: 0,
+        // minZoom low enough that a coast-to-coast route fits on a 360 px phone
+        maxBounds: US_MAX, minZoom: 1.8, maxZoom: 18.5, maxPitch: 0,
         attributionControl: false, renderWorldCopies: false, fadeDuration: 0, maxTileCacheSize: 400,
       });
     } catch {
@@ -524,7 +527,7 @@ export function MapView() {
       aria-pressed={showStops} title={t.stopsBtn} aria-label={`${t.stopsBtn}${along.state === 'ok' ? `: ${along.list.length}` : ''}`}>
       <Icon name="fuel" />
       {along.state === 'ok' ? <b className="num">{along.list.length}</b> : <span className="num">…</span>}
-      {along.state === 'loading' && <i className="progress" aria-hidden="true" />}
+      {(along.state === 'loading' || along.osm === 'loading') && <i className="progress" aria-hidden="true" />}
     </button>
   );
 
@@ -546,7 +549,7 @@ export function MapView() {
           {stopsBtn}
         </div>
       )}
-      {playing && route && plan && planOk && <Playback map={mapRef.current} route={route} />}
+      {playing && route && plan && planOk && <Playback map={mapRef.current} route={route} pad={pad} />}
     </div>
   );
 }
@@ -555,7 +558,7 @@ export function MapView() {
  * "Play the trip": the truck drives the route in ~10 s with the HOS clock and miles,
  * pausing at each reset. Pause / close; stops when the tab is hidden; reduced motion shows the end.
  */
-function Playback({ map, route }: { map: MLMap | null; route: Route }) {
+function Playback({ map, route, pad }: { map: MLMap | null; route: Route; pad: () => { top: number; right: number; bottom: number; left: number } }) {
   const { t, locale } = useI18n();
   const plan = useTrip((s) => s.plan)!;
   const tz = useTrip((s) => s.tz);
@@ -580,6 +583,7 @@ function Playback({ map, route }: { map: MLMap | null; route: Route }) {
       return { dur, m0: s.milesFromStart, m1: s.milesFromStart + (s.type === 'drive' ? s.miles : 0), t0: s.startMs, t1: s.endMs, rest };
     });
     const total = keys.reduce((a, k) => a + k.dur, 0);
+    map.fitBounds(boundsOf(route.coords), { padding: { ...pad(), bottom: Math.max(pad().bottom, 110) }, duration: reducedMotion() ? 0 : 600 });
     const first = posAt(route, mi, 0);
     const truck = truckMarker(map, first.at);
     let deg = first.deg;
@@ -608,7 +612,7 @@ function Playback({ map, route }: { map: MLMap | null; route: Route }) {
     const onHide = () => { if (document.hidden) setPaused(true); };
     document.addEventListener('visibilitychange', onHide);
     return () => { cancelAnimationFrame(raf); truck.remove(); document.removeEventListener('visibilitychange', onHide); };
-  }, [map, route, plan, tz, locale, t]);
+  }, [map, route, plan, tz, locale, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };

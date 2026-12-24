@@ -7,9 +7,15 @@ import { BRAND_TAG } from './stopsData';
 import { reducedMotion, TruckSide } from './truck';
 import { focusOn, trip, useTrip } from './trip';
 
+/** "Wed, Dec 9, 3:45 PM PST" -> ["Wed, Dec 9, 3:45 PM", "PST"]: the zone is shown smaller next to the time. */
+export function splitZone(s: string): [string, string] {
+  const i = s.lastIndexOf(' ');
+  return i > 0 && /^[A-Z][A-Z0-9+:-]{1,8}$/.test(s.slice(i + 1)) ? [s.slice(0, i), s.slice(i + 1)] : [s, ''];
+}
+
 /** ETA first and biggest, the hours verdict next to it, everything else below. */
-export function ResultView({ r, tzIana, tzShort, resting, updating, onBroker }: {
-  r: EtaResult; tzIana: string; tzShort: string; resting: boolean; updating: boolean; onBroker: () => void;
+export function ResultView({ r, tzIana, resting, updating, onBroker }: {
+  r: EtaResult; tzIana: string; resting: boolean; updating: boolean; onBroker: () => void;
 }) {
   const { t, locale } = useI18n();
   const first = r.segments[0];
@@ -28,8 +34,8 @@ export function ResultView({ r, tzIana, tzShort, resting, updating, onBroker }: 
         <h2 id="h-eta" className="visually-hidden">{t.resultTitle}</h2>
         <div className="etaBig num" aria-live="polite" aria-atomic="true">
           <span className="etaLbl">ETA</span>
-          {formatInTz(r.etaMs, tzIana, locale)}
-          <span className="tzTag">{tzShort}</span>
+          {splitZone(formatInTz(r.etaMs, tzIana, locale))[0]}
+          <span className="tzTag">{splitZone(formatInTz(r.etaMs, tzIana, locale))[1]}</span>
         </div>
         <div className={`verdict ${later.length ? 'bad' : 'good'}`} role="status">
           <Icon name={later.length ? 'bed' : 'check'} />{verdict}
@@ -53,7 +59,7 @@ export function ResultView({ r, tzIana, tzShort, resting, updating, onBroker }: 
               <i>{a.final ? 'ETA' : a.kind === 'pickup' ? t.pickupShort : t.deliveryShort}</i>
               <div>
                 <b>{a.final ? t.delivery : a.label}</b>
-                <span className="num">{a.final ? `${formatInTz(a.arriveMs, tzIana, locale)} ${tzShort}` : `${t.arrive} ${formatInTz(a.arriveMs, tzIana, locale)} · ${t.depart} ${formatTimeInTz(a.departMs!, tzIana, locale)} ${tzShort}`}</span>
+                <span className="num">{a.final ? formatInTz(a.arriveMs, tzIana, locale) : `${t.arrive} ${formatInTz(a.arriveMs, tzIana, locale)} · ${t.depart} ${formatTimeInTz(a.departMs!, tzIana, locale)}`}</span>
               </div>
             </div>
           ))}
@@ -64,11 +70,11 @@ export function ResultView({ r, tzIana, tzShort, resting, updating, onBroker }: 
       {r.trafficMin >= 1 && (
         <div className="note"><Icon name="traffic" />{t.rushDelay(formatHHMM(Math.round(r.trafficMin)), [...new Set(r.segments.filter((x) => x.traffic).map((x) => x.traffic!))].join(', '))}</div>
       )}
-      {finishing && <div className="note"><Icon name="bed" />{t.finishingRest(t.seg[first.type as 'reset' | 'restart'], `${formatInTz(first.endMs, tzIana, locale)} ${tzShort}`)}</div>}
+      {finishing && <div className="note"><Icon name="bed" />{t.finishingRest(t.seg[first.type as 'reset' | 'restart'], formatInTz(first.endMs, tzIana, locale))}</div>}
       {later.length > 0 && (
         <div className="alert">
           <b>{t.notEnough}</b> {restart ? t.needRestart : t.needReset}
-          <div className="num">{t.canResume} {formatInTz(later[0].endMs, tzIana, locale)} {tzShort}. {t.hoursCover(Math.round(later[0].milesFromStart))}</div>
+          <div className="num">{t.canResume} {formatInTz(later[0].endMs, tzIana, locale)}. {t.hoursCover(Math.round(later[0].milesFromStart))}</div>
         </div>
       )}
 

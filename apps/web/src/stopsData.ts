@@ -28,7 +28,9 @@ export function parseStopsFile(j: any): StopPoint[] {
   return j.rows.flatMap((r: unknown[], i: number): StopPoint[] => {
     const [lat, lon, name, spots, hwy, city, state] = r as [number, number, string, number, string, string, string];
     if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) return [];
-    const nm = cleanText(name, 80) || 'Truck parking';
+    let nm = cleanText(name, 80);
+    // many NTAD rows carry only a placeholder name: say where it is instead
+    if (!nm || /^NHS Rest Stop or Truck Facility/i.test(nm)) nm = ['Truck parking', cleanText(hwy, 30), cleanText(city, 40)].filter(Boolean).join(' · ');
     const brand = brandOf(nm);
     return [{
       id: `ntad/${i}`, name: nm, brand: brand === 'other' ? 'rest' : brand, lat, lon,
@@ -46,12 +48,11 @@ export function loadFileStops(): Promise<StopPoint[]> {
 const MIRRORS = [
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-];
+]; // two public servers at most: one query per route, never a burst
 const BRANDS = "Pilot|Flying J|Love's|Loves|TA|TA Express|TravelCenters of America|Petro|Petro Stopping Center";
 
 /** Every ~`stepMi` along the route, at most `max` points (Overpass "around" takes a line). */
-export function simplifyLine(coords: [number, number][], stepMi = 12, max = 220): [number, number][] {
+export function simplifyLine(coords: [number, number][], stepMi = 15, max = 180): [number, number][] {
   if (coords.length < 2) return coords;
   const out: [number, number][] = [coords[0]];
   let acc = 0;
@@ -68,7 +69,7 @@ export function simplifyLine(coords: [number, number][], stepMi = 12, max = 220)
 
 export function overpassQuery(line: [number, number][], radiusM = 4900): string {
   const around = `(around:${radiusM},${line.map(([la, lo]) => `${la.toFixed(4)},${lo.toFixed(4)}`).join(',')})`;
-  return `[out:json][timeout:25];(`
+  return `[out:json][timeout:55];(`
     + `nwr${around}["amenity"="fuel"]["hgv"="yes"];`
     + `nwr${around}["amenity"="fuel"]["brand"~"^(${BRANDS})$",i];`
     + `nwr${around}["amenity"="truck_stop"];`
@@ -115,7 +116,7 @@ export async function loadOsmStops(coords: [number, number][], signal?: AbortSig
     const ac = new AbortController();
     const stop = () => ac.abort();
     signal?.addEventListener('abort', stop);
-    const timer = setTimeout(stop, 20_000);
+    const timer = setTimeout(stop, 60_000); // public servers took 15-40 s for one route query in testing; it runs in the background
     try {
       const r = await fetch(url, { method: 'POST', body, signal: ac.signal });
       if (!r.ok) { lastErr = new Error(String(r.status)); continue; }
