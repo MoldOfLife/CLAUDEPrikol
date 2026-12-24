@@ -1,9 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useI18n } from './i18n';
 import { fmtCoords, looksLikeAddress, parseCoords, reversePlace, searchLive, type Place } from './geo';
-import { ambiguous, resolvePrecise } from './precise';
+import { ambiguous } from './precise';
+
+/** The building / entry lookup is its own small file, fetched when first needed (and warmed up on focus). */
+const loadEntry = () => import('./entry');
 import { STATE_LABELS } from './states';
 import { Icon } from './icons';
+import { trip } from './trip';
 
 export const short = (p: Place) => p.label.replace(/\s*\([^)]*\)$/, '');
 
@@ -23,8 +27,10 @@ export function cityState(p: Place): string {
  * Address / city / coordinates input with live suggestions.
  * Arrow keys move, Enter picks, Escape closes. The list is a proper listbox for screen readers.
  */
-export function PlaceInput({ value, placeholder, label, onPick, onFocusField }: {
+export function PlaceInput({ value, placeholder, label, onPick, onFocusField, onPreview }: {
   value: Place | null; placeholder: string; label: string; onPick: (p: Place | null) => void; onFocusField?: (el: HTMLElement) => void;
+  /** the one confirmed answer at the top of the list while the user is still choosing (to get its route ready) */
+  onPreview?: (p: Place | null) => void;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -60,10 +66,13 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField }: 
         if (done) setBusy(false);
         if (done && !list.length) setNote(navigator.onLine === false ? t.offlineBanner : t.noMatches);
         const asked = !!list.length && list.some((p) => p.number || p.issues);
-        if (done && asked && looksLikeAddress(q)) setNote(ambiguous(list) ? t.pickOne : !list[0].exact ? t.noExact : null);
-        if (enterPending.current && done && list.length) {
+        const addrQ = looksLikeAddress(q);
+        if (done && asked && addrQ) setNote(ambiguous(list) ? t.pickOne : !list[0].exact ? t.noExact : null);
+        // one verified exact address (or, for a city, the finished list's first answer) is enough
+        const sure = list.length > 0 && (addrQ ? !!list[0].exact && !ambiguous(list) : done);
+        onPreview?.(sure && !list[0].coords ? list[0] : null);
+        if (enterPending.current && (sure || done)) {
           enterPending.current = false;
-          const sure = !looksLikeAddress(q) || (list[0].exact && !ambiguous(list));
           if (sure) void pick(list[0]);
         }
       }).finally(() => { if (!ac.signal.aborted) setBusy(false); });
@@ -76,17 +85,26 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField }: 
     typed.current = false;
     setOpen(false);
     refining.current?.abort();
+    onPreview?.(null);
     if (!p.coords) {
+      // the route starts at once from the geocoder's point
       onPick(p); setItems([]); setNote(null);
       if (!p.number || !p.street) return;
-      // then the real building with this number and the truck entry on its street
+      // meanwhile the truck entry on its street and the real building; each better answer updates the place
       const ac = new AbortController();
       refining.current = ac;
       setBusy(true);
-      const better = await resolvePrecise(p, ac.signal).catch(() => p);
-      if (ac.signal.aborted) return;
-      setBusy(false);
-      if (better !== p) onPick(better);
+      // "checking the entry" lasts until the first answer; a late building is applied quietly in the background
+      let checking = true;
+      const doneChecking = () => { if (checking) { checking = false; trip.set((s) => ({ entryCheck: Math.max(0, s.entryCheck - 1) })); } };
+      trip.set((s) => ({ entryCheck: s.entryCheck + 1 }));
+      try {
+        const { resolvePrecise } = await loadEntry();
+        await resolvePrecise(p, ac.signal, (better) => { if (!ac.signal.aborted) onPick(better); doneChecking(); }, doneChecking);
+      } catch { /* the place stays as picked */ } finally {
+        doneChecking();
+        if (refining.current === ac) setBusy(false);
+      }
       return;
     }
     setBusy(true); setNote(t.coordsLooking); setOpen(true);
@@ -106,7 +124,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField }: 
         role="combobox" aria-expanded={showList} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={showList && items.length ? `${id}-o${hi}` : undefined}
         onChange={(e) => { typed.current = true; enterPending.current = false; refining.current?.abort(); setText(e.target.value); if (!e.target.value) onPick(null); }}
-        onFocus={(e) => { e.target.select(); onFocusField?.(e.target); if (items.length || note) setOpen(true); }}
+        onFocus={(e) => { void loadEntry(); e.target.select(); onFocusField?.(e.target); if (items.length || note) setOpen(true); }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (!open || !items.length) && typed.current && text.trim().length > 2) { e.preventDefault(); enterPending.current = true; return; }

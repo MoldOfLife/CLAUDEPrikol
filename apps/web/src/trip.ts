@@ -8,7 +8,7 @@ import type { Arrival, Segment } from '@hos/engine';
 import type { Place, Route } from './geo';
 import { cleanStop, MAX_STOPS, newStopId, takeLinkRoute, type RouteStop } from './share';
 import { cleanPlace } from './safe';
-import { DEFAULT_TRUCK, type RouteSource, type TruckSpec } from './routing';
+import { DEFAULT_TRUCK, type FailedSource, type MilesResult, type RouteSource, type TruckSpec } from './routing';
 import type { AlongStop } from './alongRoute';
 import type { WxAlert, WxPoint } from './weather';
 
@@ -24,8 +24,20 @@ export interface TripState {
   routeState: Load;
   routeErr: 'offline' | 'notfound' | 'failed' | null;
   source: RouteSource | null;
+  /** sources tried before the one that answered (the page says a backup was used) */
+  failed: FailedSource[];
   /** bumps to ask for the same route again (the Retry button) */
   retry: number;
+  /** length of the newest route, before (or without) its full shape: newer than `routes` while set */
+  quick: MilesResult | null;
+  /** the full route (shape, exits, alternatives) for the newest points */
+  shape: Load;
+  /** a route to a refined entry point of the same addresses is on its way; the miles shown stay until it comes */
+  pending: boolean;
+  /** how many address fields are still looking for their building / truck entry */
+  entryCheck: number;
+  /** which addresses (by text) the routes on screen belong to */
+  routeFor: string;
   plan: MapPlan | null;
   tz: string;
   truck: TruckSpec;
@@ -76,7 +88,8 @@ function createTrip(): TripState {
   const r = typeof window !== 'undefined' ? initialRoute() : { start: null, stops: [{ id: newStopId(), place: null, kind: 'delivery' as const, dwellMin: 0 }] };
   const f = ls.get<string>('stops.filter');
   return {
-    ...r, routes: [], sel: 0, routeState: 'idle', routeErr: null, source: null, retry: 0, plan: null,
+    ...r, routes: [], sel: 0, routeState: 'idle', routeErr: null, source: null, failed: [], retry: 0, plan: null,
+    quick: null, shape: 'idle', pending: false, entryCheck: 0, routeFor: '',
     tz: 'America/Los_Angeles', truck: initialTruck(),
     along: { state: 'idle', list: [], osm: 'idle' },
     showStops: ls.get<boolean>('stops.show') === true,
@@ -111,6 +124,9 @@ if (typeof window !== 'undefined') {
     if (link) trip.set({ start: link.start, stops: link.stops, sel: 0, fit: state.fit + 1 });
   });
 }
+
+/** Miles of the newest route: its length if that came first, else the full route. */
+export const currentMiles = (s: TripState): { miles: number; legMiles: number[] } | null => s.quick ?? s.routes[s.sel] ?? null;
 
 export function useTrip<T>(pick: (s: TripState) => T): T {
   return useSyncExternalStore(trip.subscribe, () => pick(state), () => pick(state));

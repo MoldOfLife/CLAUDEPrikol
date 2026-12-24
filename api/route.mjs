@@ -17,6 +17,9 @@ const M_PER_MI = 1609.344;
 const HERE_URL = 'https://router.hereapi.com/v8/routes';
 const OSRM_URL = 'https://router.project-osrm.org/route/v1/driving/';
 const TIMEOUT_MS = 12_000;
+/** a length-only answer that takes longer than this is not worth waiting for: the next source is tried */
+const MILES_TIMEOUT_MS = 6_000;
+const timeout = (req) => AbortSignal.timeout(req.detail === 'miles' ? MILES_TIMEOUT_MS : TIMEOUT_MS);
 
 /** Defaults: 13'6" × 102" × 72', 80,000 lb, 5 axles, no hazmat. */
 export const DEFAULT_TRUCK = { heightIn: 162, widthIn: 102, lengthFt: 72, weightLb: 80_000, axles: 5, hazmat: false };
@@ -26,7 +29,7 @@ const inUS = (lat, lon) => lat >= 17.5 && lat <= 72 && lon >= -180 && lon <= -64
 
 /**
  * @param {unknown} body
- * @returns {{ points: [number, number][], truck: typeof DEFAULT_TRUCK, alternatives: boolean } | null}
+ * @returns {{ points: [number, number][], truck: typeof DEFAULT_TRUCK, alternatives: boolean, detail: 'miles' | 'full' } | null}
  */
 export function validRequest(body) {
   if (!body || typeof body !== 'object') return null;
@@ -48,7 +51,9 @@ export function validRequest(body) {
     axles: Math.round(num(t.axles, 2, 12, DEFAULT_TRUCK.axles)),
     hazmat: t.hazmat === true,
   };
-  return { points, truck, alternatives: b.alternatives !== false && points.length === 2 };
+  // 'miles': the same route from the same source, only its length (no shape, steps or alternatives): it comes back much faster
+  const detail = b.detail === 'miles' ? 'miles' : 'full';
+  return { points, truck, alternatives: detail === 'full' && b.alternatives !== false && points.length === 2, detail };
 }
 
 // ---------- polylines ----------
@@ -126,8 +131,8 @@ export async function hereRoute(req, key, fetchImpl = fetch) {
     transportMode: 'truck',
     origin: points[0].join(','),
     destination: points[points.length - 1].join(','),
-    return: 'polyline,summary',
-    spans: 'routeNumbers,length',
+    return: req.detail === 'miles' ? 'summary' : 'polyline,summary',
+    ...(req.detail === 'miles' ? {} : { spans: 'routeNumbers,length' }),
     'vehicle[height]': String(Math.round(truck.heightIn * 2.54)),
     'vehicle[width]': String(Math.round(truck.widthIn * 2.54)),
     'vehicle[length]': String(Math.round(truck.lengthFt * 30.48)),
@@ -139,7 +144,7 @@ export async function hereRoute(req, key, fetchImpl = fetch) {
   if (truck.hazmat) q.set('vehicle[shippedHazardousGoods]', 'other');
   if (req.alternatives) q.set('alternatives', '2');
   const via = points.slice(1, -1).map((p) => `via=${p.join(',')}`).join('&');
-  const r = await fetchImpl(`${HERE_URL}?${q}${via ? `&${via}` : ''}`, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+  const r = await fetchImpl(`${HERE_URL}?${q}${via ? `&${via}` : ''}`, { signal: timeout(req), redirect: 'error' });
   if (!r.ok) throw new Error(`here ${r.status}`);
   const j = await r.json();
   const routes = Array.isArray(j?.routes) ? j.routes : [];
@@ -161,7 +166,8 @@ export async function hereRoute(req, key, fetchImpl = fetch) {
         if (ref) by.set(String(ref).slice(0, 20), (by.get(ref) ?? 0) + Number(sp.length ?? 0));
       }
     }
-    if (coords.length < 2) throw new Error('here shape');
+    if (req.detail !== 'miles' && coords.length < 2) throw new Error('here shape');
+    if (!legMiles.length) throw new Error('here length');
     return { coords, miles: legMiles.reduce((a, b) => a + b, 0), legMiles, via: mainRoads(by), warnings };
   });
 }
@@ -183,11 +189,12 @@ export async function valhallaRoute(req, base, fetchImpl = fetch) {
       },
     },
     directions_options: { units: 'miles' },
+    ...(req.detail === 'miles' ? { directions_type: 'none' } : {}),
     ...(req.alternatives ? { alternates: 2 } : {}),
   };
   const r = await fetchImpl(`${base.replace(/\/+$/, '')}/route`, {
     method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
-    signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error',
+    signal: timeout(req), redirect: 'error',
   });
   if (!r.ok) throw new Error(`valhalla ${r.status}`);
   const j = await r.json();
@@ -206,7 +213,8 @@ export async function valhallaRoute(req, base, fetchImpl = fetch) {
         if (ref) by.set(String(ref).slice(0, 20), (by.get(ref) ?? 0) + Number(m.length ?? 0));
       }
     }
-    if (coords.length < 2) throw new Error('valhalla shape');
+    if (req.detail !== 'miles' && coords.length < 2) throw new Error('valhalla shape');
+    if (!legMiles.length) throw new Error('valhalla length');
     const last = trip.legs?.[trip.legs.length - 1]?.maneuvers ?? [];
     return { coords, miles: legMiles.reduce((a, b) => a + b, 0), legMiles, via: mainRoads(by), approach: valhallaApproach(last), warnings: [] };
   });
@@ -263,8 +271,9 @@ export function osrmApproach(/** @type {any[]} */ steps) {
 /** OSRM demo server, car profile: last resort (no truck restrictions). */
 export async function osrmRoute(req, fetchImpl = fetch) {
   const coords = req.points.map(([lat, lon]) => `${lon.toFixed(6)},${lat.toFixed(6)}`).join(';');
-  const r = await fetchImpl(`${OSRM_URL}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${req.alternatives}`, {
-    signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error',
+  const q = req.detail === 'miles' ? 'overview=false&steps=false&alternatives=false' : `overview=full&geometries=geojson&steps=true&alternatives=${req.alternatives}`;
+  const r = await fetchImpl(`${OSRM_URL}${coords}?${q}`, {
+    signal: timeout(req), redirect: 'error',
   });
   if (!r.ok) throw new Error(`osrm ${r.status}`);
   const j = await r.json();
@@ -298,20 +307,25 @@ export async function planRoute(req, env = {}) {
   if (env.valhallaUrl && /^https:\/\/[^\s/]+/.test(env.valhallaUrl)) tries.push(['valhalla', true, () => valhallaRoute(req, env.valhallaUrl, f)]);
   tries.push(['osrm', false, () => osrmRoute(req, f)]);
   let lastErr = null;
+  /** sources that were tried first and did not answer: the page says the route comes from a backup */
+  const failed = [];
   for (const [source, truck, run] of tries) {
     try {
       const routes = await run();
       if (routes.length) {
         return {
-          source, truck,
-          routes: routes.map((r) => ({
-            poly: encodePoly6(r.coords), miles: r.miles, legMiles: r.legMiles, via: r.via ?? '',
-            approach: r.approach, warnings: r.warnings ?? [],
-          })),
+          source, truck, failed: [...failed],
+          routes: req.detail === 'miles'
+            ? routes.slice(0, 1).map((r) => ({ miles: r.miles, legMiles: r.legMiles, warnings: r.warnings ?? [] }))
+            : routes.map((r) => ({
+              poly: encodePoly6(r.coords), miles: r.miles, legMiles: r.legMiles, via: r.via ?? '',
+              approach: r.approach, warnings: r.warnings ?? [],
+            })),
         };
       }
     } catch (e) {
       lastErr = e;
+      failed.push(source);
       console.warn(`[route] ${source} failed`); // no points, no key, no IP in the log
     }
   }

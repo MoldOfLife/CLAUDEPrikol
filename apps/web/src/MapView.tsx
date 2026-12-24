@@ -404,7 +404,8 @@ export function MapView() {
     alts.setData({ type: 'FeatureCollection', features: routes.flatMap((r, i) => (i === sel ? [] : [{ ...line(r.coords), id: i, properties: {} }])) });
     if (!routes.length) { main.setData(EMPTY); lastFit.current = ''; return; }
     const r = routes[sel];
-    const key = routes.map((x) => x.miles.toFixed(1)).join('|');
+    // same addresses (only the entry point was refined): the line is swapped in place, no new fit or drawing
+    const key = trip.get().routeFor || routes.map((x) => x.miles.toFixed(1)).join('|');
     const fresh = key !== lastFit.current;
     if (fresh) {
       lastFit.current = key;

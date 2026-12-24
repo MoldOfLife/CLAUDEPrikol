@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseUsAddress } from '../src/addressMatch';
 import { approachOf } from '../src/geo';
-import { ambiguous, insideRing, meters, mergeSame, order, pickAccess, pickBuilding, rate } from '../src/precise';
+import { ambiguous, meters, mergeSame, order, rate } from '../src/precise';
+import { insideRing, pickAccess, pickBuilding } from '../src/entry';
 import { cleanPlace } from '../src/safe';
 
 // shapes taken from real Census / Nominatim answers (24.12.2026)

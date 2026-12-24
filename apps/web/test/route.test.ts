@@ -57,6 +57,29 @@ describe('route sources', () => {
     expect(Math.round(r.routes[0].miles)).toBe(777);
   });
 
+  it('length only: same source and points, no shape, steps or alternatives; the miles equal the full answer', async () => {
+    const urls: string[] = [];
+    const f = vi.fn((url: string) => { urls.push(String(url)); return ok(OSRM_ANSWER); });
+    const light = validRequest({ points: [DALLAS, ATLANTA], detail: 'miles' })!;
+    expect(light.detail).toBe('miles');
+    expect(light.alternatives).toBe(false);
+    const m = await planRoute(light, { fetchImpl: f as never });
+    const full = await planRoute(req, { fetchImpl: f as never });
+    expect(urls[0]).toContain('overview=false&steps=false&alternatives=false');
+    expect(urls[1]).toContain('overview=full');
+    expect(m.routes[0]).not.toHaveProperty('poly');
+    expect(m.routes.length).toBe(1);
+    expect(Math.abs(m.routes[0].miles - full.routes[0].miles)).toBeLessThan(0.1);
+    expect(validRequest({ points: [DALLAS, ATLANTA], detail: 'weird' })!.detail).toBe('full');
+  });
+
+  it('names the sources that failed before the one that answered', async () => {
+    const f = vi.fn((url: string) => (String(url).startsWith('https://router.project-osrm.org/') ? ok(OSRM_ANSWER) : fail()));
+    const r = await planRoute(req, { hereKey: 'k', fetchImpl: f as never });
+    expect(r.source).toBe('osrm');
+    expect(r.failed).toEqual(['here']);
+  });
+
   it('HERE first, with truck values in cm / kg; falls back when it fails', async () => {
     const urls: string[] = [];
     const f = vi.fn((url: string) => { urls.push(String(url)); return String(url).startsWith('https://router.hereapi.com/') ? fail() : ok(OSRM_ANSWER); });
@@ -109,7 +132,7 @@ describe('route sources', () => {
     expect(page?.routes[0].coords).toEqual([DALLAS, ATLANTA]);
     expect(page?.routes[0].source).toBe('here');
     expect(page?.routes[0].miles).toBe(781.4); // not rounded: only the screen rounds
-    expect(parseRouteAnswer({ source: 'evil', truck: true, routes: [{ poly: 1, miles: -5 }] })).toEqual({ routes: [], source: 'osrm', truck: false });
+    expect(parseRouteAnswer({ source: 'evil', truck: true, routes: [{ poly: 1, miles: -5 }] })).toEqual({ routes: [], source: 'osrm', truck: false, failed: [] });
   });
 });
 

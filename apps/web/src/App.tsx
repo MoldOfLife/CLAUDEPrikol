@@ -18,7 +18,7 @@ import { cityState, short } from './PlaceInput';
 import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
 import { reducedMotion, TruckSide } from './truck';
-import { trip, useTrip } from './trip';
+import { currentMiles, trip, useTrip } from './trip';
 import { useTripEffects } from './tripEffects';
 
 type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
@@ -90,35 +90,38 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   // ---- route (miles, work stops, rush-hour zones come from it) ----
   const route = useTrip((s) => s.routes[s.sel] ?? null);
+  // miles of the newest route: its length comes before its shape
+  const rm = useTrip(currentMiles);
   const routeState = useTrip((s) => s.routeState);
   const stops = useTrip((s) => s.stops);
   const start = useTrip((s) => s.start);
   const placed = stops.filter((s) => s.place);
   const work = useMemo<WorkStop[]>(() => {
-    if (!route) return [];
+    if (!rm) return [];
     let acc = 0;
     return placed.slice(0, -1).flatMap((s, i) => {
-      acc += route.legMiles[i] ?? 0;
+      acc += rm.legMiles[i] ?? 0;
       return s.kind === 'via' ? [] : [{ atMile: acc, minutes: s.dwellMin, kind: s.kind, label: `${s.kind === 'pickup' ? t.pickup : t.delivery}: ${short(s.place!)}` }];
     });
-  }, [route, stops, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rm, stops, t]); // eslint-disable-line react-hooks/exhaustive-deps
   const zones = useMemo(() => (route ? trafficZones(route, cumulative(route.coords)) : []), [route]);
   const manual = vals.miles.trim() !== '';
   const [manualOpen, setManualOpen] = useState(false);
 
   // ---- validation: each field says what is wrong ----
   const parsed = useMemo(() => {
-    const miles = manual ? Number(vals.miles.replace(',', '.')) : route ? route.miles : NaN; // route miles stay unrounded
+    const miles = manual ? Number(vals.miles.replace(',', '.')) : rm ? rm.miles : NaN; // route miles stay unrounded
     const drive = vals.drive.trim() === '' ? 0 : parseHHMM(vals.drive);
     const cycle = vals.cycle.trim() === '' ? 70 * 60 : parseHHMM(vals.cycle);
     const speed = vals.speed.trim() === '' ? undefined : Number(vals.speed.replace(',', '.'));
     const errs: Partial<Record<FieldKey, string>> = {};
-    if (!(miles >= 0 && miles <= 6000)) errs.miles = t.errMiles;
+    // while the route is still being built the miles are not missing, they are on their way
+    if (!(miles >= 0 && miles <= 6000) && (manual || routeState !== 'loading')) errs.miles = t.errMiles;
     if (status === 'drive' && (drive === null || drive > 11 * 60)) errs.drive = t.errDrive;
     if (cycle === null || cycle > 70 * 60) errs.cycle = t.errCycle;
     if (speed !== undefined && !(speed >= 20 && speed <= 80)) errs.speed = t.errSpeed;
     return { miles, drive, cycle, speed, errs };
-  }, [vals, route, manual, status, t]);
+  }, [vals, rm, manual, status, t, routeState]);
 
   const [calcOn, setCalcOn] = useState(false);
   const [calc, setCalc] = useState<Calc | null>(null);
@@ -129,7 +132,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   function compute(): Calc | null {
     if (hasErrs) return null;
     const ts = Date.now();
-    const fromRoute = !manual && !!route;
+    const fromRoute = !manual && !!rm;
     const r = computeEta({
       startMs: ts, milesRemaining: parsed.miles, mode, speedMph: parsed.speed,
       // Driving: Shift is taken as at least 3h longer than Drive (max 14h).
@@ -271,10 +274,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   const milesSlot = (
     <div className="milesRow">
-      {route && !manual && !manualOpen
+      {rm && !manual && !manualOpen
         ? <button className="textBtn quiet" onClick={() => setManualOpen(true)}><Icon name="plus" />{t.milesManual}</button>
-        : (route || manualOpen || manual || errs.miles)
-          ? field('miles', t.milesLeft, route ? String(Math.round(route.miles)) : '0', { hint: route ? ` · ${t.milesFromRoute}: ${Math.round(route.miles)}` : ' mi', num: true })
+        : (rm || manualOpen || manual || errs.miles)
+          ? field('miles', t.milesLeft, rm ? String(Math.round(rm.miles)) : '0', { hint: rm ? ` · ${t.milesFromRoute}: ${Math.round(rm.miles)}` : ' mi', num: true })
           : <button className="textBtn quiet" onClick={() => setManualOpen(true)}><Icon name="plus" />{t.milesManual}</button>}
     </div>
   );
@@ -282,7 +285,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const speedShown = vals.speed.trim() || SPEED_PROFILES[mode];
   const eta = calc ? formatInTz(calc.r.etaMs, tz.iana, locale) : null;
   const verdictBad = calc ? calc.r.segments.some((x, i) => (x.type === 'reset' || x.type === 'restart') && !(calc.resting && i === 0)) : false;
-  const milesShown = manual ? vals.miles : route ? String(Math.round(route.miles)) : '';
+  const milesShown = manual ? vals.miles : rm ? String(Math.round(rm.miles)) : '';
 
   // the Calculate button: in the panel on desktop, pinned to the bottom of the screen on phones
   const footer = view === 'trip' && (

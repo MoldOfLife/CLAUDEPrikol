@@ -5,7 +5,7 @@
  */
 import { useEffect } from 'react';
 import { trip, useTrip } from './trip';
-import { fetchRoutes, RouteError } from './routing';
+import { fetchMiles, fetchRoutes, peekRoute, routePoints, RouteError, type TruckSpec } from './routing';
 import { alongRoute, indexRoute, mergeDupes, timeAtMile } from './alongRoute';
 import { loadFileStops, loadOsmStops } from './stopsData';
 import { fetchAlerts, fetchRouteWeather } from './weather';
@@ -22,19 +22,17 @@ export function useTripEffects() {
 
   // ---- route through all placed points ----
   const placed = stops.filter((s) => s.place).map((s) => s.place!) as Place[];
-  const routeKey = JSON.stringify([start, ...placed].map((p) => p && [p.lat, p.lon, p.access?.lat, p.access?.lon]));
+  // only where the truck really goes: a building found later that keeps the same entry asks for nothing new
+  const routeKey = JSON.stringify(routePoints(start && placed.length ? [start, ...placed] : []));
+  // which addresses these are: a new entry for the same address keeps its miles on screen until the new ones come
+  const addrKey = JSON.stringify([start, ...placed].map((p) => p && `${p.label}|${p.sub}`));
   useEffect(() => {
-    if (!start || !placed.length) { trip.set({ routes: [], sel: 0, routeState: 'idle', routeErr: null, source: null }); return; }
-    const ac = new AbortController();
-    trip.set({ routeState: 'loading', routeErr: null });
-    fetchRoutes([start, ...placed], truck, ac.signal)
-      .then((r) => { if (!ac.signal.aborted) trip.set({ routes: r.routes, sel: 0, routeState: 'ok', source: r.source }); })
-      .catch((e) => {
-        if (ac.signal.aborted) return;
-        trip.set({ routes: [], routeState: 'fail', routeErr: e instanceof RouteError ? e.kind : 'failed' });
-      });
-    return () => ac.abort();
-  }, [routeKey, truck, retry]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!start || !placed.length) {
+      trip.set({ routes: [], sel: 0, routeState: 'idle', routeErr: null, source: null, quick: null, shape: 'idle', pending: false, routeFor: '' });
+      return;
+    }
+    return startRoute([start, ...placed], truck, addrKey);
+  }, [routeKey, addrKey, truck, retry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- truck stops along the chosen route: the file at once, OpenStreetMap when it answers ----
   const route = routes[sel] ?? null;
@@ -82,4 +80,51 @@ export function useTripEffects() {
     }, 600);
     return () => { clearTimeout(timer); ac.abort(); };
   }, [route, etaKey]);
+}
+
+/**
+ * Asks for the route through `pts` and puts what comes into the store: the length first, the full route after.
+ * Returns the cancel function; a cancelled job never writes to the store.
+ */
+export function startRoute(pts: Place[], truck: TruckSpec, addrKey: string): () => void {
+  const s0 = trip.get();
+  const same = s0.routeFor === addrKey && (s0.routes.length > 0 || !!s0.quick);
+
+  // already known: no request at all
+  const known = peekRoute(pts, truck);
+  if (known.full) {
+    trip.set({ routes: known.full.routes, sel: 0, quick: null, routeState: 'ok', shape: 'ok', routeErr: null, source: known.full.source, failed: known.full.failed, pending: false, routeFor: addrKey });
+    return () => {};
+  }
+  const ac = new AbortController();
+  if (known.miles) trip.set({ quick: known.miles, routeState: 'ok', routeErr: null, source: known.miles.source, failed: known.miles.failed, shape: 'loading', pending: false, routeFor: addrKey, ...(same ? {} : { routes: [], sel: 0 }) });
+  else if (same) trip.set({ pending: true, shape: 'loading', routeErr: null }); // the old miles stay, marked "checking the entry"
+  else trip.set({ routes: [], sel: 0, quick: null, routeState: 'loading', shape: 'loading', routeErr: null, pending: false, routeFor: addrKey });
+
+  // the length and the full route are asked at the same time; the length usually comes first
+  let full = false;
+  const milesDone: Promise<unknown> = known.miles ? Promise.resolve() : fetchMiles(pts, truck, ac.signal)
+    .then((m) => {
+      if (ac.signal.aborted || full) return;
+      trip.set({ quick: m, routeState: 'ok', routeErr: null, source: m.source, failed: m.failed, pending: false, routeFor: addrKey, ...(same ? {} : { routes: [], sel: 0 }) });
+    })
+    .catch(() => { /* the full request below decides */ });
+  fetchRoutes(pts, truck, ac.signal)
+    .then((r) => {
+      if (ac.signal.aborted) return;
+      full = true;
+      trip.set({ routes: r.routes, sel: 0, quick: null, routeState: 'ok', shape: 'ok', routeErr: null, source: r.source, failed: r.failed, pending: false, routeFor: addrKey });
+    })
+    .catch((e) => {
+      if (ac.signal.aborted) return;
+      const kind = e instanceof RouteError ? e.kind : 'failed';
+      void milesDone.then(() => {
+        if (ac.signal.aborted) return;
+        const s = trip.get();
+        // the miles came: only the line on the map is missing
+        if (s.quick && s.routeFor === addrKey && !s.pending) { trip.set({ shape: 'fail' }); return; }
+        trip.set({ routes: [], quick: null, routeState: 'fail', shape: 'fail', routeErr: kind, pending: false, routeFor: '' });
+      });
+    });
+  return () => ac.abort();
 }

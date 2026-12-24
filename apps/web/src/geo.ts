@@ -138,11 +138,42 @@ export async function searchLive(q: string, signal: AbortSignal | undefined, onU
 
 
 // ---- OSM Nominatim: exact buildings; its rules ask for at most 1 request per second ----
-let nomFree = 0;
+// A queue, not a running clock: a request cancelled while waiting gives its turn back,
+// and the next one goes as soon as a second has passed since the last request really sent.
+interface NomTurn { go: () => void; signal?: AbortSignal }
+const nomQueue: NomTurn[] = [];
+let nomLast = -Infinity;
+let nomTimer: ReturnType<typeof setTimeout> | null = null;
+export const NOM_GAP_MS = 1000;
+function nomPump() {
+  if (nomTimer) return;
+  while (nomQueue.length && nomQueue[0].signal?.aborted) nomQueue.shift();
+  if (!nomQueue.length) return;
+  const wait = nomLast + NOM_GAP_MS - Date.now();
+  if (wait > 0) { nomTimer = setTimeout(() => { nomTimer = null; nomPump(); }, wait); return; }
+  nomLast = Date.now();
+  nomQueue.shift()!.go();
+  nomPump();
+}
+/** Resolves when this request may be sent; rejects (and frees the turn) when it is cancelled first. */
+export function nominatimTurn(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+    const turn: NomTurn = { go: resolve, signal };
+    signal?.addEventListener('abort', () => {
+      const i = nomQueue.indexOf(turn);
+      if (i >= 0) nomQueue.splice(i, 1);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+    nomQueue.push(turn);
+    nomPump();
+  });
+}
+/** Tests: start with an empty queue. */
+export function resetNominatimQueue() { nomQueue.length = 0; nomLast = -Infinity; if (nomTimer) clearTimeout(nomTimer); nomTimer = null; }
+
 async function nominatimSearch(q: string, signal?: AbortSignal): Promise<Place[]> {
-  const wait = Math.max(0, nomFree - Date.now());
-  nomFree = Math.max(Date.now(), nomFree) + 1000;
-  if (wait) await sleep(wait, signal);
+  await nominatimTurn(signal);
   const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&countrycodes=us&addressdetails=1&limit=5&polygon_geojson=1&polygon_threshold=0.000005`;
   const r = await fetch(url, { signal: anySignal(signal, 7000) });
   if (!r.ok) throw new Error(`nominatim ${r.status}`);
