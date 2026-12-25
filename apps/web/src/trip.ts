@@ -51,6 +51,8 @@ export interface TripState {
   focus: { lat: number; lon: number; zoom: number; n: number } | null;
   /** ask the map to frame the whole route */
   fit: number;
+  /** M key: switch map / satellite (the map listens) */
+  layerFlip: number;
   playing: boolean;
   wx: { state: Load; points: WxPoint[]; alerts: WxAlert[]; beyond: boolean };
   toast: string | null;
@@ -97,7 +99,7 @@ function createTrip(): TripState {
     along: { state: 'idle', list: [], osm: 'idle' },
     showStops: ls.get<boolean>('stops.show') === true,
     stopFilter: FILTERS.includes(f as StopFilter) ? f as StopFilter : 'all',
-    hi: null, focus: null, fit: 0, playing: false,
+    hi: null, focus: null, fit: 0, layerFlip: 0, playing: false,
     wx: { state: 'idle', points: [], alerts: [], beyond: false }, toast: null, inset: { left: 0, bottom: 0 }, load: null,
   };
 }

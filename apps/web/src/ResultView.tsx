@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { keyHint } from './keys';
+import { isTouch } from './RoutePanel';
 import { formatDayInTz, formatHHMM, formatInTz, formatTimeInTz, type EtaResult } from '@hos/engine';
 import { fmtDuration, useI18n } from './i18n';
 import { Icon } from './icons';
@@ -71,8 +73,8 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, dea
       )}
 
       <div className="resActions">
-        <button className="secondary" onClick={onCopy}><Icon name="copy" />{t.copyEta}</button>
-        <button className="secondary" onClick={onBroker}><Icon name="message" />{t.bkOpen}</button>
+        <button className="secondary" onClick={onCopy} title={keyHint(t.copyEta, 'C', isTouch())}><Icon name="copy" />{t.copyEta}</button>
+        <button className="secondary" onClick={onBroker} title={keyHint(t.bkOpen, 'B', isTouch())}><Icon name="message" />{t.bkOpen}</button>
       </div>
 
       <details className="more">

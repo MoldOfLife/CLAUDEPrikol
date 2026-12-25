@@ -3,6 +3,7 @@
  * The document, its text, the rate and contacts live in this component's memory and are dropped on close.
  */
 import { useEffect, useRef, useState } from 'react';
+import { useEscape } from './keys';
 import { useI18n } from './i18n';
 import { blankStop, doubtful, formFrom, routeFrom, type Field, type Form, type FormStop } from './import/fill';
 import { newStopId, type RouteStop } from './share';
@@ -65,16 +66,8 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
   useEffect(() => { boxRef.current?.focus(); }, []);
 
   const close = () => { abort.current?.abort(); drop(); onClose(); };
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      // a reading in progress: Esc cancels it first
-      e.preventDefault();
-      if (stage.s === 'reading') { abort.current?.abort(); setStage({ s: 'pick' }); } else close();
-    };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  });
+  // a reading in progress: Esc cancels it first
+  useEscape(() => { if (stage.s === 'reading') { abort.current?.abort(); setStage({ s: 'pick' }); } else close(); });
 
   const msg: Record<ReadCode, string> = {
     tooBig: t.importTooBig, tooManyPages: t.importTooMany, oldDoc: t.importOld, password: t.importLocked,

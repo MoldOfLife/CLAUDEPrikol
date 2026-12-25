@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { keyAction, keyHint, KEY_LIST, useEscape, type KeyAction } from './keys';
 import {
   computeEta, formatHHMM, formatInTz, formatTimeInTz, parseHHMM,
   NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type WorkStop,
@@ -13,7 +14,7 @@ import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
 import { cumulative, TRUCK_MPH } from './geo';
 import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
 import { Icon } from './icons';
-import { apptText, RouteMore, routeLine, RouteStep, whereOf } from './RoutePanel';
+import { apptText, isTouch, RouteMore, routeLine, RouteStep, whereOf } from './RoutePanel';
 import { deadlineOf } from './apptTime';
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
@@ -297,13 +298,46 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (!wide && snap !== 'full') { setSnap('full'); window.setTimeout(() => el.scrollIntoView({ block: 'center' }), 300); }
   };
 
-  // Escape: back from Saved / Settings
+  // ---- keyboard: one handler (see keys.ts) ----
+  const [keysOpen, setKeysOpen] = useState(false);
+  const keyRef = useRef<(a: KeyAction) => void>(() => {});
+  keyRef.current = (a: KeyAction) => {
+    const etaFirst = () => { say(t.needEta); };
+    switch (a) {
+      case 'focusAddress': {
+        if (view !== 'trip') setView('trip');
+        setFolded((f) => ({ ...f, route: false }));
+        window.setTimeout(() => {
+          const inputs = [...document.querySelectorAll<HTMLInputElement>('.panel .placeInput input')];
+          (inputs.find((i) => !i.value.trim()) ?? inputs[0])?.focus();
+        }, 0);
+        break;
+      }
+      case 'newTrip': newTrip(); break;
+      case 'calculate': if (view === 'trip') calculate(); break;
+      case 'copy': if (calc) copyEta(); else etaFirst(); break;
+      case 'save': onSave(); break;
+      case 'broker': if (calc) setBroker(true); else etaFirst(); break;
+      case 'stops': if (route) trip.set((s) => ({ showStops: !s.showStops })); else say(t.needRoute); break;
+      case 'map': trip.set((s) => ({ layerFlip: s.layerFlip + 1 })); break;
+      case 'fit': if (route) trip.set((s) => ({ fit: s.fit + 1 })); else say(t.needRoute); break;
+      case 'help': setKeysOpen(true); break;
+    }
+  };
   useEffect(() => {
-    if (view === 'trip') return;
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.overlay')) setView('trip'); };
+    const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const a = keyAction(e, { inField: isField(e.target), dialogOpen: !!document.querySelector('.overlay') });
+      if (!a) return;
+      e.preventDefault();
+      keyRef.current(a);
+    };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [view]);
+  }, []);
+
+  // Escape: back from Saved / Settings (windows above them close first)
+  useEscape(() => setView('trip'), view !== 'trip');
 
   const showStops = useTrip((s) => s.showStops);
   const field = (k: FieldKey, label: string, ph: string, opts?: { hint?: string; num?: boolean }) => (
@@ -365,12 +399,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   // the Calculate button: in the panel on desktop, pinned to the bottom of the screen on phones
   const footer = view === 'trip' && (
           <footer className="pfoot">
-            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={t.saveAria}>
+            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={keyHint(t.saveAria, 'S', isTouch())}>
               <img src="/fab.jpg" alt="" draggable={false} />
               <span className="saveBadge">{saveFx === 'saved' ? <Icon name="check" /> : <Icon name="save" />}</span>
             </button>
             {saveFx === 'saved' && <span className="saveFx" aria-hidden="true"><TruckSide /></span>}
-            <button className="primary calcBtn" onClick={calculate}>{t.calculate}</button>
+            <button className="primary calcBtn" onClick={calculate} title={keyHint(t.calculate, isMac() ? '⌘ Enter' : 'Ctrl+Enter', isTouch())}>{t.calculate}</button>
           </footer>
   );
 
@@ -486,7 +520,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               onCopy={(text) => { void navigator.clipboard?.writeText(text).then(() => say(t.copied), () => say(t.copyFailed)); }} />
           )}
           {view === 'settings' && (
-            <SettingsView lang={lang} setLang={setLang} tzId={tz.id} setTz={(id) => { setTzId(id); ls.set('tz', id); }} onBack={() => setView('trip')} />
+            <SettingsView lang={lang} setLang={setLang} tzId={tz.id} setTz={(id) => { setTzId(id); ls.set('tz', id); }} onBack={() => setView('trip')} onKeys={() => setKeysOpen(true)} />
           )}
         </div>
 
@@ -502,6 +536,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         {!online && <div className="offline" role="status"><Icon name="offline" />{t.offlineBanner}</div>}
       </main>
 
+      {keysOpen && <KeysHelp onClose={() => setKeysOpen(false)} />}
       {importIn && (
         <Suspense fallback={null}>
           <Importer input={importIn} hasRoute={placed.length > 0} onFill={fillFromImport} onClose={() => setImportIn(null)} />
@@ -629,12 +664,7 @@ function SaveSheet(p: { etaLabel: string; recent: string[]; initial: string; onS
   const [order, setOrder] = useState(p.initial);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
-  const close = p.onClose;
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [close]);
+  useEscape(p.onClose);
   const ok = order.trim().length > 0;
   return (
     <div className="overlay" onClick={p.onClose}>
@@ -721,7 +751,7 @@ function DeleteBtn({ onConfirm }: { onConfirm: () => void }) {
   return <button className={`secondary ${armed ? 'danger' : ''}`} onClick={() => (armed ? onConfirm() : setArmed(true))}><Icon name="trash" />{armed ? t.delSure : t.del}</button>;
 }
 
-function SettingsView({ lang, setLang, tzId, setTz, onBack }: { lang: Lang; setLang: (l: Lang) => void; tzId: string; setTz: (id: string) => void; onBack: () => void }) {
+function SettingsView({ lang, setLang, tzId, setTz, onBack, onKeys }: { lang: Lang; setLang: (l: Lang) => void; tzId: string; setTz: (id: string) => void; onBack: () => void; onKeys: () => void }) {
   const { t } = useI18n();
   const truck = useTrip((s) => s.truck);
   const setTruck = (p: Partial<TruckSpec>) => trip.set((s) => ({ truck: { ...s.truck, ...p } }));
@@ -765,6 +795,41 @@ function SettingsView({ lang, setLang, tzId, setTz, onBack }: { lang: Lang; setL
       <div className="hint"><Icon name="info" />{t.truckNote}</div>
       <button className="textBtn" onClick={() => trip.set({ truck: DEFAULT_TRUCK })}><Icon name="retry" />{t.resetTruck}</button>
       <div className="muted small">{t.pureDriving(TRUCK_MPH)}</div>
+      {!isTouch() && <button className="textBtn" onClick={onKeys}><Icon name="info" />{t.showKeys}</button>}
     </section>
+  );
+}
+
+const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** The shortcut list (also opened from Settings). */
+function KeysHelp({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
+  useEscape(onClose);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  const label: Record<string, string> = {
+    paste: t.keyPaste, focusAddress: t.keySlash, newTrip: t.keyNew, calculate: t.keyCalc, copy: t.keyCopy, save: t.keySave,
+    broker: t.keyBroker, stops: t.keyStops, map: t.keyMap, fit: t.keyFit, help: t.keyHelp, esc: t.keyEsc,
+  };
+  const mac = isMac();
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="dialog keysDlg" role="dialog" aria-modal="true" aria-labelledby="keys-title" onClick={(e) => e.stopPropagation()}>
+        <div className="impHead">
+          <h2 id="keys-title">{t.keysTitle}</h2>
+          <button ref={ref} className="iconBtn" onClick={onClose} aria-label={t.close} title={t.close}>×</button>
+        </div>
+        <dl className="keysList">
+          {KEY_LIST.map((k) => (
+            <div key={k.action}>
+              <dt>{k.keys.map((x) => <kbd key={x}>{x === 'Ctrl/⌘' ? (mac ? '⌘' : 'Ctrl') : x}</kbd>)}</dt>
+              <dd>{label[k.action]}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="hint">{t.keysWork}</p>
+      </div>
+    </div>
   );
 }

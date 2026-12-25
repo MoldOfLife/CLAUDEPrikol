@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { keyHint, useEscape } from './keys';
+const touchScreen = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 import * as maplibregl from 'maplibre-gl';
 import { LngLatBounds, Marker, Popup, type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -123,6 +125,8 @@ export function MapView() {
   const [ready, setReady] = useState(0); // bumps every time the style (re)loads
   const styleOk = useRef(false);
   const [layer, setLayer] = useState<MapLayer>(() => { try { return localStorage.getItem('map.layer') === '"satellite"' ? 'satellite' : 'scheme'; } catch { return 'scheme'; } });
+  const layerFlip = useTrip((s) => s.layerFlip);
+  useEffect(() => { if (layerFlip) setLayer((l) => (l === 'satellite' ? 'scheme' : 'satellite')); }, [layerFlip]);
   const [mapFail, setMapFail] = useState<string | null>(null);
   const lastFit = useRef('');
   const focusAt = useRef(0);
@@ -544,7 +548,7 @@ export function MapView() {
       {!mapFail && (
         <div className="mapTools">
           <button className="mapBtn labelled" onClick={() => setLayer(layer === 'satellite' ? 'scheme' : 'satellite')}
-            title={layer === 'satellite' ? t.layerScheme : t.layerSatellite} aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}>
+            title={keyHint(layer === 'satellite' ? t.layerScheme : t.layerSatellite, 'M', touchScreen())} aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}>
             <Icon name={layer === 'satellite' ? 'map' : 'satellite'} /><span>{layer === 'satellite' ? t.layerSchemeShort : t.layerSatShort}</span>
           </button>
           <button className="mapBtn" onClick={() => trip.set((s) => ({ fit: s.fit + 1 }))} title={t.fitTitle} aria-label={t.fitTitle}><Icon name="fit" /></button>
@@ -616,11 +620,7 @@ function Playback({ map, route, pad }: { map: MLMap | null; route: Route; pad: (
     return () => { cancelAnimationFrame(raf); truck.remove(); document.removeEventListener('visibilitychange', onHide); };
   }, [map, route, plan, tz, locale, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, []);
+  useEscape(close);
 
   return (
     <div className="playBar" role="group" aria-label={t.playTrip}>
