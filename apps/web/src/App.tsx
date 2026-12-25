@@ -5,13 +5,15 @@ import {
 } from '@hos/engine';
 import { loadSaved, newId, persistSaved, type SavedEta } from './saved';
 // The map (and its 1 MB library) loads after the panel is already on screen.
+// the import (document readers, rules) loads only when it is first opened
+const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Importer })));
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
 import { cumulative, TRUCK_MPH } from './geo';
 import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
 import { Icon } from './icons';
-import { apptText, RouteMore, routeLine, RouteStep } from './RoutePanel';
+import { apptText, RouteMore, routeLine, RouteStep, whereOf } from './RoutePanel';
 import { deadlineOf } from './apptTime';
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
@@ -20,6 +22,10 @@ import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
 import { reducedMotion, TruckSide } from './truck';
 import { clearRoute, currentMiles, trip, useTrip } from './trip';
+import type { ImportInput } from './Importer';
+import type { LoadInfo } from './trip';
+import type { RouteStop } from './share';
+import { isField, pasteAction } from './import/paste';
 import { useTripEffects } from './tripEffects';
 
 type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
@@ -126,8 +132,39 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [calcOn, setCalcOn] = useState(false);
   // steps 1 and 2 shrink to one line after a calculation; a tap opens them again
   const [folded, setFolded] = useState<{ route: boolean; hours: boolean }>({ route: false, hours: false });
-  const [importReq, setImportReq] = useState(0);
-  const openImport = () => setImportReq((n) => n + 1);
+  // rate confirmation import: a paste / drop / button opens it; nothing changes before "Fill in the route"
+  const [importIn, setImportIn] = useState<ImportInput | null>(null);
+  const openImport = (files?: File[], text?: string) => setImportIn((p) => ({ n: (p?.n ?? 0) + 1, files, text }));
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      // another window is open (save, broker, settings): its fields get the paste as usual
+      if (document.querySelector('.overlay:not(.imp)')) return;
+      const a = pasteAction(e.clipboardData, isField(e.target));
+      if (a.kind === 'none') return;
+      e.preventDefault();
+      if (a.kind === 'files') openImport(a.files); else openImport(undefined, a.text);
+    };
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+    let depth = 0;
+    const onEnter = (e: DragEvent) => { if (hasFiles(e)) { depth++; setDragging(true); } };
+    const onLeave = (e: DragEvent) => { if (hasFiles(e) && --depth <= 0) { depth = 0; setDragging(false); } };
+    const onOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth = 0; setDragging(false);
+      const files = Array.from(e.dataTransfer!.files);
+      if (files.length) openImport(files);
+    };
+    window.addEventListener('paste', onPaste);
+    window.addEventListener('dragenter', onEnter); window.addEventListener('dragleave', onLeave);
+    window.addEventListener('dragover', onOver); window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('paste', onPaste);
+      window.removeEventListener('dragenter', onEnter); window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('dragover', onOver); window.removeEventListener('drop', onDrop);
+    };
+  }, []);
   const [calc, setCalc] = useState<Calc | null>(null);
   const [showErrs, setShowErrs] = useState(false);
   const errs = showErrs || calcOn ? parsed.errs : {};
@@ -205,7 +242,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [toastUndo, setToastUndo] = useState(false);
   const say = (text: string, openSaved = false, undo = false) => {
     trip.set({ toast: text }); setToastOpen(openSaved); setToastUndo(undo);
-    window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), 3500);
+    // a message with Undo stays longer, so there is time to press it
+    window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), undo ? 9000 : 3500);
   };
 
   function onSave() {
@@ -282,9 +320,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const eta = calc ? formatInTz(calc.r.etaMs, tz.iana, locale) : null;
   const load = useTrip((s) => s.load);
   const lastStop = placed[placed.length - 1];
-  const lastDeadline = lastStop?.kind === 'delivery' ? deadlineOf(lastStop.info?.appt) : null;
+  const lastWhere = whereOf(lastStop?.place ?? null);
+  const lastDeadline = lastStop?.kind === 'delivery' ? deadlineOf(lastStop.info?.appt, lastWhere) : null;
   const deadline = lastDeadline !== null && lastStop?.info?.appt
-    ? { ms: lastDeadline, label: t.deadline(t.kindDelivery, apptText(lastStop.info.appt, locale, t)) } : null;
+    ? { ms: lastDeadline, label: t.deadline(t.kindDelivery, apptText(lastStop.info.appt, lastWhere, locale, t)) } : null;
   const verdict = calc ? verdictOf(calc.r, calc.resting, deadline?.ms ?? null) : null;
   const verdictBad = !!verdict?.bad;
   const verdictWords = verdict
@@ -297,6 +336,16 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     void navigator.clipboard?.writeText(text).then(() => say(t.etaCopied), () => say(t.copyFailed));
   }
   const undoRef = useRef<(() => void) | null>(null);
+  function fillFromImport({ stops, load: info }: { stops: RouteStop[]; load: LoadInfo }) {
+    const before = trip.get();
+    const prev = { stops: before.stops, load: before.load };
+    // the truck location stays; old stops and load details are replaced (Undo puts them back)
+    trip.set({ stops, load: info, plan: null, hi: null });
+    undoRef.current = () => trip.set(prev);
+    setImportIn(null);
+    setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
+    say(t.filled, false, true);
+  }
   function newTrip() {
     undoRef.current = clearRoute();
     setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
@@ -365,7 +414,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <>
               <Step n={1} title={t.step1} summary={routeSummary} folded={folded.route} active={activeStep === 1}
                 onOpen={() => setFolded((f) => ({ ...f, route: false }))}>
-                <RouteStep onField={onField} onImport={openImport} onClear={newTrip} />
+                <RouteStep onField={onField} onImport={() => openImport()} onClear={newTrip} />
               </Step>
 
               {showHours && (
@@ -453,6 +502,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         {!online && <div className="offline" role="status"><Icon name="offline" />{t.offlineBanner}</div>}
       </main>
 
+      {importIn && (
+        <Suspense fallback={null}>
+          <Importer input={importIn} hasRoute={placed.length > 0} onFill={fillFromImport} onClose={() => setImportIn(null)} />
+        </Suspense>
+      )}
+      {dragging && !importIn && <div className="dropZone" aria-hidden="true"><span>{t.importDrop}</span></div>}
       {saveSheet && calc && (
         <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} initial={load?.number ?? ''} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
       )}

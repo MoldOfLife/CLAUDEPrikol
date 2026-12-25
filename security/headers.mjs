@@ -24,7 +24,7 @@ export const IMG_HOSTS = ['https://tiles.openfreemap.org', 'https://tiles.maps.e
 
 export const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'", // WebAssembly only: the on-device text reader (OCR, PDF images). Never 'unsafe-eval'.
   "style-src 'self'",
   `img-src 'self' data: blob: ${IMG_HOSTS.join(' ')}`,
   `connect-src 'self' ${CONNECT_HOSTS.join(' ')}`,

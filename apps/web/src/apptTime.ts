@@ -89,16 +89,31 @@ export function localToMs(y: number, mo: number, d: number, h: number, mi: numbe
 
 /** Stop details from a document: kept in memory with the trip, never stored or put into links. */
 export interface Appt {
-  /** first and last moment of the window (equal for a fixed appointment); null when only a date is known */
-  fromMs: number | null;
-  toMs: number | null;
+  /** local calendar date of the stop; null when the document gives none */
+  date: { y: number; mo: number; d: number } | null;
+  /** local wall times: a fixed appointment has only `from`, a window has both */
+  from: { h: number; mi: number } | null;
+  to: { h: number; mi: number } | null;
   fcfs: boolean;
-  tz: string;
-  tzGuessed: boolean;
   /** as written in the document */
   text: string;
 }
 export interface StopInfo { name?: string; phone?: string; ref?: string; appt?: Appt }
+export interface Where { text: string; lat: number | null; lon: number | null }
+
+/** The appointment as instants in the stop's own zone (no date or no time: nothing is made up). */
+export function apptTimes(a: Appt, where: Where): { fromMs: number | null; toMs: number | null; tz: string; guessed: boolean } {
+  const { tz, guessed } = zoneAt(where.text, where.lat, where.lon);
+  if (!a.date || !a.from) return { fromMs: null, toMs: null, tz, guessed };
+  const { y, mo, d } = a.date;
+  const fromMs = localToMs(y, mo, d, a.from.h, a.from.mi, tz);
+  let toMs = a.to ? localToMs(y, mo, d, a.to.h, a.to.mi, tz) : fromMs;
+  if (toMs < fromMs) toMs += 24 * 3600_000; // a window past midnight ends the next day
+  return { fromMs, toMs, tz, guessed };
+}
 
 /** Last moment the stop counts as on time: the end of the window, or the appointment itself. */
-export const deadlineOf = (a: Appt | undefined): number | null => (a ? a.toMs ?? a.fromMs : null);
+export function deadlineOf(a: Appt | undefined, where: Where): number | null {
+  if (!a) return null;
+  return apptTimes(a, where).toMs;
+}

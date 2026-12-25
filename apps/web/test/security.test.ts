@@ -117,8 +117,9 @@ describe('/api/census proxy', () => {
 describe('security headers', () => {
   it('CSP: scripts only from this site, no inline / eval, no framing, no plugins', () => {
     const script = CSP.split(';').map((x: string) => x.trim()).find((x: string) => x.startsWith('script-src'));
-    expect(script).toBe("script-src 'self'");
-    expect(CSP).not.toMatch(/unsafe-inline|unsafe-eval|\*/);
+    // WebAssembly for the on-device document reader is the only addition; never eval or inline scripts
+    expect(script).toBe("script-src 'self' 'wasm-unsafe-eval'");
+    expect(CSP.replace("'wasm-unsafe-eval'", '')).not.toMatch(/unsafe-inline|unsafe-eval|\*/);
     expect(CSP).toContain("frame-ancestors 'none'");
     expect(CSP).toContain("object-src 'none'");
     expect(CSP).toContain("base-uri 'none'");

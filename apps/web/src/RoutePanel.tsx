@@ -6,6 +6,7 @@ import { MAX_STOPS, routeLink, type StopKind } from './share';
 import { TruckSide } from './truck';
 import { TRUCK_MPH, type Place } from './geo';
 import { fetchMiles, routePoints } from './routing';
+import { apptTimes, type Appt, type StopInfo, type Where } from './apptTime';
 import {
   currentMiles, addStop, clearRoute, flash, focusOn, patchStop, removeStop, reverseRoute, setStart, setStopPlace, trip, useTrip,
   type TripState,
@@ -101,13 +102,15 @@ export function RouteStep({ onField, onImport, onClear }: { onField?: (el: HTMLE
               <PlaceInput value={s.place} label={t.stopPh(name)} placeholder={t.stopPh(name)} onFocusField={onField} onPreview={(p) => preview(s.id, p)}
                 draft={s.draft} inputId={`addr-${s.id}`}
                 onPick={(p) => { setStopPlace(s.id, p); if (p) focusOn(p.lat, p.lon, p.exact ? 16.5 : p.coords ? 15 : 11); }} />
-              {s.info && (s.info.name || s.info.phone || s.info.appt) && <StopInfoLine info={s.info} />}
+              {s.info && (s.info.name || s.info.phone || s.info.appt) && <StopInfoLine info={s.info} where={whereOf(s.place, s.draft?.text)} />}
             </div>
           );
         })}
         <div className="rowActions">
           <button className="textBtn quiet" onClick={() => addStop()} disabled={stops.length >= MAX_STOPS}><Icon name="plus" />{t.addStop}</button>
           {(start || placedN > 0) && <button className="textBtn quiet" onClick={onClear}><Icon name="close" />{t.newTrip}</button>}
+          {/* with a route already there the import stays reachable, quietly */}
+          {(start || placedN > 0) && <button className="textBtn quiet" onClick={onImport} title={t.importBtn} aria-label={t.importBtn}><Icon name="pickup" />Rate con</button>}
         </div>
       </div>
 
@@ -160,12 +163,12 @@ export function RouteStep({ onField, onImport, onClear }: { onField?: (el: HTMLE
   );
 }
 
-function StopInfoLine({ info }: { info: NonNullable<TripState['stops'][number]['info']> }) {
+function StopInfoLine({ info, where }: { info: StopInfo; where: Where }) {
   const { t, locale } = useI18n();
   const parts: string[] = [];
   if (info.name) parts.push(info.name);
   if (info.ref) parts.push(`#${info.ref}`);
-  if (info.appt) parts.push(apptText(info.appt, locale, t));
+  if (info.appt) parts.push(apptText(info.appt, where, locale, t));
   return (
     <div className="stopInfo small">
       <span>{parts.join(' · ')}</span>
@@ -174,17 +177,22 @@ function StopInfoLine({ info }: { info: NonNullable<TripState['stops'][number]['
   );
 }
 
-/** "Fri, Dec 26, 8:00 AM – 4:00 PM CST" in the stop's own zone, FCFS marked. */
-export function apptText(a: NonNullable<NonNullable<TripState['stops'][number]['info']>['appt']>, locale: string, t: { apptWindow: (a: string, b: string) => string; fcfs: string; tzGuess: string }): string {
+/** "Fri, Dec 26, 8:00 AM – 4:00 PM CST" in the stop's own zone, FCFS marked; as written when there is no time. */
+export function apptText(a: Appt, where: Where, locale: string, t: { apptWindow: (a: string, b: string) => string; fcfs: string; tzGuess: string }): string {
+  const { fromMs, toMs, tz, guessed } = apptTimes(a, where);
   const f = (ms: number, withDay: boolean) => new Intl.DateTimeFormat(locale, {
-    timeZone: a.tz, ...(withDay ? { weekday: 'short', month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    timeZone: tz, ...(withDay ? { weekday: 'short', month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
   }).format(ms);
-  const day = (ms: number) => new Intl.DateTimeFormat(locale, { timeZone: a.tz, weekday: 'short', month: 'short', day: 'numeric' }).format(ms);
+  const day = (ms: number) => new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }).format(ms);
   let s = a.text;
-  if (a.fromMs !== null && a.toMs !== null && a.toMs !== a.fromMs) s = t.apptWindow(f(a.fromMs, true), f(a.toMs, day(a.toMs) !== day(a.fromMs)));
-  else if (a.fromMs !== null) s = f(a.fromMs, true);
-  return `${s}${a.fcfs ? ` · ${t.fcfs}` : ''}${a.tzGuessed ? ` (${t.tzGuess})` : ''}`;
+  if (fromMs !== null && toMs !== null && toMs !== fromMs) s = t.apptWindow(f(fromMs, true), f(toMs, day(toMs) !== day(fromMs)));
+  else if (fromMs !== null) s = f(fromMs, true);
+  else if (a.date) s = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).format(Date.UTC(a.date.y, a.date.mo - 1, a.date.d, 12));
+  return `${s}${a.fcfs ? ` · ${t.fcfs}` : ''}${guessed && fromMs !== null ? ` (${t.tzGuess})` : ''}`;
 }
+
+/** Where a stop is, for its time zone. */
+export const whereOf = (p: Place | null, text = ''): Where => ({ text: p ? `${p.label}, ${p.sub}` : text, lat: p?.lat ?? null, lon: p?.lon ?? null });
 
 /** Under "More": the rarely needed route things (order, link, alternatives, exit, side of the street, data source). */
 export function RouteMore() {
