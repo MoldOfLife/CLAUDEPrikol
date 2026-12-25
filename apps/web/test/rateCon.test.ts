@@ -30,3 +30,11 @@ describe('rate confirmation text', () => {
     expect(r.rate).toBeUndefined();
   });
 });
+
+describe('half-read time windows', () => {
+  it('"10:00-12 00" keeps the start but is marked for checking (a lost end would make the deadline too early)', () => {
+    const r = parseRateCon('Pick Up\nLakeshore Beverage\n6100 S Pulaski Rd\nChicago, IL 60629\n12/26/2026 10:00-12 00\n', Date.UTC(2026, 11, 20));
+    expect(r.stops[0].appt!.from).toEqual({ h: 10, mi: 0 });
+    expect(r.stops[0].when!.conf).toBeLessThan(0.7);
+  });
+});

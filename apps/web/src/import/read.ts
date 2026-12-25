@@ -5,7 +5,7 @@
  */
 import type { Line } from './rateCon';
 import { textLines } from './rateCon';
-import { OCR_BASE } from './ocr';
+import { OCR_BASE } from './base';
 
 export const MAX_BYTES = 20 * 1024 * 1024;
 export const MAX_PAGES = 10;

@@ -327,7 +327,9 @@ function readStop(kind: 'pickup' | 'delivery', head: Line, body: Line[], now: nu
     if (dt.date || dt.from || dt.fcfs) {
       const date = dt.date ? withYear(dt.date, now) : null;
       st.appt = { date, from: dt.from, to: dt.to, fcfs: dt.fcfs, text };
-      st.when = { value: text, conf: date && (dt.from || dt.fcfs) ? 0.85 : 0.55, at: spot(timeLines[0]) };
+      // a window whose end was not read ("10:00-12 00") would give a too early deadline: ask to check
+      const brokenWindow = !!dt.from && !dt.to && /\d\s*-\s*\d/.test(text.replace(/\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}/g, ''));
+      st.when = { value: text, conf: brokenWindow ? 0.5 : date && (dt.from || dt.fcfs) ? 0.85 : 0.55, at: spot(timeLines[0]) };
     }
   }
 

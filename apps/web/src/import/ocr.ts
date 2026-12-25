@@ -5,6 +5,7 @@
  */
 import type { Line } from './rateCon';
 import { joinRows } from './rateCon';
+import { OCR_BASE } from './base';
 
 type T = typeof import('tesseract.js');
 type Worker = import('tesseract.js').Worker;
@@ -145,12 +146,12 @@ export function turnCanvas(c: HTMLCanvasElement, turn: number): HTMLCanvasElemen
   return out;
 }
 
-export const OCR_BASE = '/ocr/';
+export { OCR_BASE };
 
 /** Browser: a worker with the classic engine, everything from this site. */
 export async function startWorker(onProgress: (p: number, stage: string) => void, base = OCR_BASE): Promise<Worker> {
   const tess: T = await import('tesseract.js');
-  return tess.createWorker('eng', tess.OEM.TESSERACT_ONLY, {
+  const worker = await tess.createWorker('eng', tess.OEM.TESSERACT_ONLY, {
     workerPath: `${base}worker.min.js`,
     corePath: base, // a folder: the worker picks the plain / SIMD build of the legacy core by itself
     langPath: base.replace(/\/$/, ''),
@@ -160,4 +161,7 @@ export async function startWorker(onProgress: (p: number, stage: string) => void
     gzip: true,
     logger: (m) => onProgress(m.progress ?? 0, m.status ?? ''),
   });
+  // the engine's own notes ("Estimating resolution ...") stay out of the console
+  await worker.setParameters({ debug_file: '/dev/null' });
+  return worker;
 }

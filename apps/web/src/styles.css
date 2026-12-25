@@ -586,7 +586,8 @@ button.ghost{background:transparent;font-weight:600}
 .impDoubt{margin:0;font-size:13px;color:var(--text2)}
 @media (max-width:820px){
   .impDlg.review{height:auto;max-height:92vh;overflow-y:auto}
-  .impBody{display:flex;flex-direction:column}
+  .impBody{display:flex;flex-direction:column;flex:none}
+  .impFoot{position:sticky;bottom:calc(-16px - var(--safeB));margin:0 -16px calc(-16px - var(--safeB));padding:12px 16px calc(12px + var(--safeB));background:var(--panel)}
   /* phone: fields first, the document behind a button */
   .impDocWrap{display:none;overflow:visible}
   .impDocWrap.open{display:block}
