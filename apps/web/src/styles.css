@@ -606,3 +606,9 @@ kbd{font:600 12px/1 var(--font);padding:5px 7px;border:1px solid var(--border2);
 .linkBtnBox:hover{background:var(--field2);border-color:var(--border2)}
 .accountRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .accEmail{overflow-wrap:anywhere}
+/* AI reading in the import window */
+.impAi{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.impAiBtn{align-self:flex-start}
+.impAiBusy{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.impAiBusy progress{flex:1;min-width:80px}
+.impLocal.sent{color:var(--text2)}

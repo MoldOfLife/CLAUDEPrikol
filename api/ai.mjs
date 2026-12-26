@@ -7,15 +7,16 @@
  * Limits live in memory (per server instance); the hard ceiling is the quota set in Google Cloud.
  * Nothing from the request (document, text, e-mail, IP) is written to logs or kept.
  *
- * Stage 1: only the gate and the "status" task. Reading documents is added on top of this gate later.
+ * Tasks: "status" (is AI connected, how many reads are left today) and "read" (a rate confirmation → fields).
  */
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
+import { checkParts, geminiRead, GeminiError } from './_lib/gemini.mjs';
 
 /** Vercel functions accept at most 4.5 MB per request; documents are shrunk in the page before sending. */
 export const MAX_BODY = 4_000_000;
 export const LIMITS = { perIpMinute: 20, perUserMinute: 6, perUserDay: 60 };
-const TASKS = new Set(['status']);
+const TASKS = new Set(['status', 'read']);
 
 function counter(/** @type {number} */ max, /** @type {number} */ windowMs) {
   const hit = makeLimiter(max, windowMs);
@@ -36,7 +37,7 @@ function counter(/** @type {number} */ max, /** @type {number} */ windowMs) {
   };
 }
 
-export function makeGate(env = process.env) {
+export function makeGate(env = process.env, fetchImpl = fetch) {
   const ipMinute = counter(LIMITS.perIpMinute, 60_000);
   const userMinute = counter(LIMITS.perUserMinute, 60_000);
   const userDay = counter(LIMITS.perUserDay, 86_400_000);
@@ -84,7 +85,18 @@ export function makeGate(env = process.env) {
     if (!userMinute.hit(email, now)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate' }); }
     if (!userDay.hit(email, now)) return sendJson(res, 429, { error: 'day' });
     if (!env.GEMINI_API_KEY) return sendJson(res, 503, { error: 'ai-off' });
-    return sendJson(res, 400, { error: 'task' });
+
+    // task === 'read'
+    const parts = checkParts(body?.parts);
+    if (!parts) return sendJson(res, 400, { error: 'input' });
+    try {
+      const reading = await geminiRead(parts, { key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || undefined, fetchImpl });
+      return sendJson(res, 200, { reading, leftToday: userDay.left(email, now) });
+    } catch (e) {
+      const code = e instanceof GeminiError ? e.code : 'upstream';
+      console.warn(`[ai] read failed: ${code}`); // no document, no e-mail, no IP
+      return sendJson(res, code === 'busy' ? 429 : 502, { error: code });
+    }
   };
 }
 

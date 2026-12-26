@@ -11,9 +11,12 @@ import type { LoadInfo } from './trip';
 import { lowerForOcr, parseRateCon, type Spot } from './import/rateCon';
 import { readFiles, readText, ReadError, release, type ReadCode, type ReadResult } from './import/read';
 import { isTouch } from './RoutePanel';
+import { AiError, aiParts, aiRead, aiStatus, formFromAi, mergeForms, type AiCode } from './import/ai';
+import { loadAccount } from './account';
 
 export interface ImportInput { n: number; files?: File[]; text?: string }
 
+type Ai = { s: 'hidden' } | { s: 'signin' } | { s: 'ready'; left: number } | { s: 'busy' } | { s: 'done'; left: number } | { s: 'error'; code: AiCode; left?: number };
 type Stage = { s: 'pick' } | { s: 'reading'; share: number; ocr: boolean } | { s: 'error'; code: ReadCode } | { s: 'review' };
 
 export function Importer({ input, hasRoute, onFill, onClose }: {
@@ -30,8 +33,17 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  // the original files / text, kept only while this window is open, for the optional AI reading
+  const srcRef = useRef<{ files?: File[]; text?: string } | null>(null);
+  const aiAbort = useRef<AbortController | null>(null);
+  const [ai, setAi] = useState<Ai>({ s: 'hidden' });
+  const [aiLeft, setAiLeft] = useState(0);
 
-  const drop = () => { release(docRef.current); docRef.current = null; setDoc(null); setForm(null); setSel(null); };
+  const drop = () => {
+    aiAbort.current?.abort();
+    release(docRef.current); docRef.current = null; srcRef.current = null; setDoc(null); setForm(null); setSel(null);
+    setAi((a) => (a.s === 'hidden' || a.s === 'signin' ? a : { s: 'ready', left: aiLeft }));
+  };
 
   async function run(files?: File[], text?: string) {
     abort.current?.abort();
@@ -44,6 +56,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
         : await readFiles(files ?? [], (share, st) => { if (!ac.signal.aborted) setStage({ s: 'reading', share, ocr: st === 'ocr' || st === 'ocrLoad' }); }, ac.signal);
       if (ac.signal.aborted) { release(r); return; }
       docRef.current = r;
+      srcRef.current = { files, text };
       setDoc(r);
       const rc = parseRateCon(r.lines);
       setForm(formFrom(r.ocr ? lowerForOcr(rc, r.lines) : rc));
@@ -65,9 +78,49 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
 
   useEffect(() => { boxRef.current?.focus(); }, []);
 
-  const close = () => { abort.current?.abort(); drop(); onClose(); };
+  // is AI reading available for this person? (signed in + key on the server)
+  useEffect(() => {
+    const c = new AbortController();
+    void (async () => {
+      const acc = await loadAccount(c.signal);
+      if (c.signal.aborted || !acc.configured) return;
+      if (!acc.email) { setAi({ s: 'signin' }); return; }
+      const st = await aiStatus(c.signal);
+      if (!c.signal.aborted && st?.ready) { setAiLeft(st.leftToday); setAi({ s: 'ready', left: st.leftToday }); }
+    })();
+    return () => c.abort();
+  }, []);
+
+  async function readWithAi() {
+    const d = docRef.current, src = srcRef.current;
+    if (!d || !src || !form) return;
+    aiAbort.current?.abort();
+    const ac = new AbortController();
+    aiAbort.current = ac;
+    setAi({ s: 'busy' });
+    try {
+      const parts = await aiParts(src, d);
+      const { reading, leftToday } = await aiRead(parts, ac.signal);
+      if (ac.signal.aborted) return;
+      setForm((f) => (f ? mergeForms(formFromAi(reading), f) : f));
+      setAiLeft(leftToday);
+      setAi({ s: 'done', left: leftToday });
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      setAi({ s: 'error', code: e instanceof AiError ? e.code : 'fail', left: aiLeft });
+    }
+  }
+  const aiMsg: Record<AiCode, string> = {
+    signin: t.aiErrSignin, off: t.aiErrOff, rate: t.aiErrRate, day: t.aiErrDay, busy: t.aiErrBusy, size: t.aiErrSize, fail: t.aiErrFail,
+  };
+
+  const close = () => { abort.current?.abort(); aiAbort.current?.abort(); drop(); onClose(); };
   // a reading in progress: Esc cancels it first
-  useEscape(() => { if (stage.s === 'reading') { abort.current?.abort(); setStage({ s: 'pick' }); } else close(); });
+  useEscape(() => {
+    if (stage.s === 'reading') { abort.current?.abort(); setStage({ s: 'pick' }); }
+    else if (ai.s === 'busy') { aiAbort.current?.abort(); setAi({ s: 'ready', left: aiLeft }); }
+    else close();
+  });
 
   const msg: Record<ReadCode, string> = {
     tooBig: t.importTooBig, tooManyPages: t.importTooMany, oldDoc: t.importOld, password: t.importLocked,
@@ -123,7 +176,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
           <h2 id="imp-title">{t.importTitle}</h2>
           <button className="iconBtn" onClick={close} aria-label={t.close} title={t.close}>×</button>
         </div>
-        <p className="impLocal"><i aria-hidden="true">🔒</i>{t.importLocal}</p>
+        {ai.s === 'done' ? <p className="impLocal sent">{t.aiSent}</p> : <p className="impLocal"><i aria-hidden="true">🔒</i>{t.importLocal}</p>}
 
         {stage.s === 'pick' && (
           <div className="impPick">
@@ -153,6 +206,22 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
             <button className="ghost impDocBtn" onClick={() => setShowDoc((v) => !v)} aria-expanded={showDoc}>{showDoc ? t.hideDoc : t.showDoc}</button>
             <div className={`impDocWrap${showDoc ? ' open' : ''}`}>{docView}</div>
             <div className="impForm">
+              {ai.s === 'signin' && <p className="hint impAi">{t.aiSignIn}</p>}
+              {(ai.s === 'ready' || ai.s === 'error' || ai.s === 'busy') && (
+                <div className="impAi" role="group" aria-label={t.aiRead}>
+                  {ai.s === 'busy' ? (
+                    <div className="impAiBusy" role="status" aria-live="polite">
+                      <span>{t.aiBusy}</span><progress />
+                      <button type="button" className="ghost" onClick={() => { aiAbort.current?.abort(); setAi({ s: 'ready', left: aiLeft }); }}>{t.cancel}</button>
+                    </div>
+                  ) : (
+                    <button type="button" className="ghost impAiBtn" onClick={() => void readWithAi()} disabled={aiLeft <= 0}>✦ {t.aiRead}</button>
+                  )}
+                  {ai.s === 'error' && <p className="warnLine" role="alert">{aiMsg[ai.code]}</p>}
+                  <p className="hint">{t.aiNote(aiLeft)}</p>
+                </div>
+              )}
+              {ai.s === 'done' && <p className="hint impAi done" role="status">{t.aiDone}</p>}
               {fieldRow(t.fLoad, form.load, (load) => set({ load }), { id: 'imp-load' })}
 
               <h3 className="impSub">{t.fStops}</h3>
