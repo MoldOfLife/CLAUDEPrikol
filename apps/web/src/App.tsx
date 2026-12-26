@@ -28,6 +28,7 @@ import type { LoadInfo } from './trip';
 import type { RouteStop } from './share';
 import { isField, pasteAction } from './import/paste';
 import { useTripEffects } from './tripEffects';
+import { signOut, takeAuthResult, useAccount } from './account';
 
 type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
 type View = 'trip' | 'saved' | 'settings';
@@ -246,6 +247,13 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     // a message with Undo stays longer, so there is time to press it
     window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), undo ? 9000 : 3500);
   };
+
+  // back from Google sign-in: say how it went, once
+  useEffect(() => {
+    const r = takeAuthResult();
+    if (r) say(r === 'ok' ? t.authOk : r === 'denied' ? t.authDenied : t.authError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function onSave() {
     if (!calc) { setSaveFx('shake'); window.setTimeout(() => setSaveFx(''), 450); say(t.calcFirst); return; }
@@ -796,7 +804,31 @@ function SettingsView({ lang, setLang, tzId, setTz, onBack, onKeys }: { lang: La
       <button className="textBtn" onClick={() => trip.set({ truck: DEFAULT_TRUCK })}><Icon name="retry" />{t.resetTruck}</button>
       <div className="muted small">{t.pureDriving(TRUCK_MPH)}</div>
       {!isTouch() && <button className="textBtn" onClick={onKeys}><Icon name="info" />{t.showKeys}</button>}
+      <AccountBlock />
     </section>
+  );
+}
+
+/** Google sign-in for AI features. Hidden when the server has no sign-in set up. */
+function AccountBlock() {
+  const { t } = useI18n();
+  const [acc, reload] = useAccount();
+  if (!acc?.configured) return null;
+  return (
+    <>
+      <h3>{t.account}</h3>
+      {acc.email ? (
+        <div className="accountRow">
+          <span className="muted small">{t.signedAs}</span> <b className="accEmail">{acc.email}</b>
+          <button className="textBtn" onClick={() => { void signOut().then(reload); }}>{t.signOut}</button>
+        </div>
+      ) : (
+        <>
+          <a className="linkBtnBox" href="/api/auth/login">{t.signIn}</a>
+          <div className="muted small">{t.signInWhy}</div>
+        </>
+      )}
+    </>
   );
 }
 

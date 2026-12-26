@@ -77,3 +77,14 @@ npm run dev:lan       # http://<IP этого Mac>:5175, правки в код�
 - Как попробовать: `npm run build -w @hos/web && npm run preview -w @hos/web`, откройте сайт, нажмите «Загрузить rate confirmation» и выберите файл из `apps/web/test/fixtures/files/` (выдуманные документы), либо скопируйте текст из `*.txt` и нажмите Ctrl+V вне полей.
 - Быстрые клавиши: `?` — список. `/` N Ctrl+Enter C S B T M F Esc. Работают и в русской раскладке.
 - Тесты: `rateCon`, `importFiles` (PDF/DOCX), `ocr` (настоящее распознавание, ~5 с), `importFlow` (вставка, заполнение, часовые пояса), `keys`, `map`.
+
+## Вход через Google и защищённый `/api/ai`
+
+Для будущих функций ИИ (Gemini). Пока настроек нет, вход скрыт, а `/api/ai` закрыт.
+
+- Вход: `/api/auth/login` → Google → `/api/auth/callback`. Обмен кода на сервере, с PKCE и проверкой `state`. Скрипты Google на страницу не грузятся, CSP прежний.
+- Пускаются только подтверждённые почты из `ALLOWED_EMAILS`. Список проверяется при каждом запросе.
+- Сессия — одна cookie `__Host-hos_s` (HttpOnly, Secure, SameSite=Lax, 30 дней), подписана `AUTH_SECRET`. Новый `AUTH_SECRET` выходит из всех сессий.
+- `/api/ai`: только POST со своей страницы, только JSON, только после входа. Лимиты: 20 запросов в минуту с IP, 6 в минуту и 60 в день на человека. Тело до 4 МБ. Сейчас понимает только `status`.
+- Настройка: значения из `.env.example` в Vercel → Settings → Environment Variables (Production), локально — в `.env.local`.
+- Тесты: `apps/web/test/auth.test.ts`.

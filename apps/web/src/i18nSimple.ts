@@ -116,6 +116,14 @@ export const enS = {
   needEta: 'Calculate the ETA first',
   needRoute: 'Build a route first',
   showKeys: 'Keyboard shortcuts',
+  account: 'Account',
+  signIn: 'Sign in with Google',
+  signOut: 'Sign out',
+  signedAs: 'Signed in as',
+  signInWhy: 'Needed only for AI features. Only e-mails on the team list can sign in.',
+  authOk: 'Signed in',
+  authDenied: 'This Google account is not on the team list',
+  authError: 'Sign-in failed. Try again',
 };
 
 type S = typeof enS;
@@ -234,6 +242,14 @@ export const ruS: S = {
   needEta: 'Сначала рассчитайте ETA',
   needRoute: 'Сначала постройте маршрут',
   showKeys: 'Быстрые клавиши',
+  account: 'Аккаунт',
+  signIn: 'Войти через Google',
+  signOut: 'Выйти',
+  signedAs: 'Вы вошли как',
+  signInWhy: 'Нужно только для функций ИИ. Войти могут только почты из списка команды.',
+  authOk: 'Вход выполнен',
+  authDenied: 'Этого аккаунта Google нет в списке команды',
+  authError: 'Не удалось войти. Попробуйте ещё раз',
 };
 
 export const roS: S = {
@@ -350,4 +366,12 @@ export const roS: S = {
   needEta: 'Calculează mai întâi ETA',
   needRoute: 'Construiește mai întâi traseul',
   showKeys: 'Taste rapide',
+  account: 'Cont',
+  signIn: 'Conectare cu Google',
+  signOut: 'Deconectare',
+  signedAs: 'Conectat ca',
+  signInWhy: 'Necesar doar pentru funcțiile AI. Se pot conecta doar adresele din lista echipei.',
+  authOk: 'Conectat',
+  authDenied: 'Acest cont Google nu este în lista echipei',
+  authError: 'Conectarea a eșuat. Încercați din nou',
 };
