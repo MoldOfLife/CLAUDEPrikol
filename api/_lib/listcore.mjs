@@ -51,14 +51,14 @@ export function toRuns(/** @type {Ch[]} */ chars) {
   return out;
 }
 
-/** A hidden piece is seen by its writer, by the one who hid it and by the people it is for. */
-export const sees = (/** @type {{ by: string, w?: string, o?: string }} */ x, /** @type {string} */ me) =>
-  !x.w || x.o === me || x.by === me || x.w.split(',').includes(me);
+/** A hidden piece is seen by its writer, by the one who hid it and by the people it is for; `all` = by the admin of the site too. */
+export const sees = (/** @type {{ by: string, w?: string, o?: string }} */ x, /** @type {string} */ me, all = false) =>
+  all || !x.w || x.o === me || x.by === me || x.w.split(',').includes(me);
 /** Only its writer and the one who hid it say who sees it. */
 export const mayHide = (/** @type {{ by: string, w?: string, o?: string }} */ x, /** @type {string} */ me) => !x.w || x.o === me || x.by === me;
 
 /** A whole list may be for some people only (`w`): then only they and the one who started it know that it exists. */
-export const seesList = (/** @type {{ by: string, w?: string }} */ l, /** @type {string} */ me) => !l.w || l.by === me || l.w.split(',').includes(me);
+export const seesList = (/** @type {{ by: string, w?: string }} */ l, /** @type {string} */ me, all = false) => all || !l.w || l.by === me || l.w.split(',').includes(me);
 /** People for a list as they came from the page. '' = everybody; null = not a proper request. Never wider than asked. */
 export function checkWho(/** @type {unknown} */ v, /** @type {string[]} */ team, /** @type {string} */ me) {
   if (!Array.isArray(v) || v.length > team.length || v.some((x) => !team.includes(x))) return null;
@@ -66,9 +66,9 @@ export function checkWho(/** @type {unknown} */ v, /** @type {string[]} */ team,
 }
 
 /** The list as `me` may see it: no trace of the rest, not even that it exists. @returns {Block[]} */
-export function viewFor(/** @type {Block[]} */ blocks, /** @type {string} */ me) {
+export function viewFor(/** @type {Block[]} */ blocks, /** @type {string} */ me, all = false) {
   return blocks.flatMap((b) => {
-    const r = b.r.filter((x) => sees(x, me));
+    const r = b.r.filter((x) => sees(x, me, all));
     if (b.r.length && !r.length) return [];
     if (r.length === b.r.length) return [b];
     const text = textOf(r);
@@ -99,17 +99,17 @@ export function match(/** @type {string} */ a, /** @type {string} */ b) {
  * What `me` cannot see stays where it is. New letters are `me`'s, unless `known` says the piece was only moved here.
  * @param {Run[]} cur @param {Run[]} base @param {Run[]} next @param {string} me @param {(r: Run) => boolean} known
  */
-export function mergeRuns(cur, base, next, me, known) {
+export function mergeRuns(cur, base, next, me, known, all = false) {
   const C = toChars(cur), B = toChars(base), N = [];
   for (const r of next) {
     const w = r.w ?? '';
     const moved = known(r);
     const by = moved ? r.by : me;
     // a hidden piece keeps the one who hid it only if it was there before; otherwise the hiding is mine
-    const o = w ? (moved || C.some((x) => x.w === w && x.o === r.o && sees(x, me)) ? r.o ?? me : me) : '';
+    const o = w ? (moved || C.some((x) => x.w === w && x.o === r.o && sees(x, me, all)) ? r.o ?? me : me) : '';
     for (let i = 0; i < r.s.length; i++) N.push({ c: r.s[i], f: flags(r.f), by, w, o });
   }
-  const vis = C.flatMap((x, i) => (sees(x, me) ? [i] : []));
+  const vis = C.flatMap((x, i) => (sees(x, me, all) ? [i] : []));
   const str = (/** @type {Ch[]} */ l) => l.map((x) => x.c).join('');
   const inCur = new Array(B.length).fill(-1);
   match(str(B), vis.map((i) => C[i].c).join('')).forEach((b, v) => { if (b >= 0) inCur[b] = vis[v]; });
@@ -161,11 +161,11 @@ export function diffOps(/** @type {Block[]} */ from, /** @type {Block[]} */ to) 
 /**
  * Put one person's changes into the list. `gone` remembers pieces taken out lately, so that a line cut in two,
  * moved or brought back with Undo still belongs to the one who wrote it.
- * @param {Block[]} blocks @param {Op[]} ops @param {string} me @param {number} now @param {{ gone?: Run[], trust?: boolean }} [o]
+ * @param {Block[]} blocks @param {Op[]} ops @param {string} me @param {number} now @param {{ gone?: Run[], trust?: boolean, all?: boolean }} [o]
  * @returns {{ blocks: Block[], gone: Run[] }}
  */
-export function applyOps(blocks, ops, me, now, { gone = [], trust = false } = {}) {
-  const pool = [...blocks.flatMap((b) => b.r), ...gone].filter((r) => sees(r, me));
+export function applyOps(blocks, ops, me, now, { gone = [], trust = false, all = false } = {}) {
+  const pool = [...blocks.flatMap((b) => b.r), ...gone].filter((r) => sees(r, me, all));
   const known = (/** @type {Run} */ r) => trust || pool.some((p) => p.by === r.by && (p.w ?? '') === (r.w ?? '') && (p.o ?? '') === (r.o ?? '') && p.s.includes(r.s));
   let out = [...blocks];
   /** @type {Run[]} */
@@ -173,16 +173,16 @@ export function applyOps(blocks, ops, me, now, { gone = [], trust = false } = {}
   for (const op of ops) {
     const i = out.findIndex((b) => b.id === op.id);
     const cur = out[i];
-    if (cur) for (const r of cur.r) if (sees(r, me)) out2.push(r);
+    if (cur) for (const r of cur.r) if (sees(r, me, all)) out2.push(r);
     if (op.k === 'del') {
       if (!cur) continue;
-      const r = mergeRuns(cur.r, op.base, [], me, known);
+      const r = mergeRuns(cur.r, op.base, [], me, known, all);
       if (r.length) out[i] = { ...cur, r, at: now }; else out.splice(i, 1);
       continue;
     }
     if (!cur) {
       if (op.base && sameRuns(op.base, op.runs)) continue; // someone removed the line; I only changed its look
-      const b = { id: op.id, t: op.t, ...(op.d ? { d: true } : {}), r: mergeRuns([], [], op.runs, me, known), at: now };
+      const b = { id: op.id, t: op.t, ...(op.d ? { d: true } : {}), r: mergeRuns([], [], op.runs, me, known, all), at: now };
       const a = op.after ? out.findIndex((x) => x.id === op.after) : -1;
       if (op.after && a < 0) out.push(b); else out.splice(a + 1, 0, b);
       continue;
@@ -190,7 +190,7 @@ export function applyOps(blocks, ops, me, now, { gone = [], trust = false } = {}
     const t = op.bt === undefined || op.t !== op.bt ? op.t : cur.t;
     const d = op.bd === undefined || op.d !== op.bd ? !!op.d : !!cur.d;
     const { d: _d, ...rest } = cur;
-    out[i] = { ...rest, t, ...(d && t === 'ck' ? { d: true } : {}), r: mergeRuns(cur.r, op.base ?? [], op.runs, me, known), at: now };
+    out[i] = { ...rest, t, ...(d && t === 'ck' ? { d: true } : {}), r: mergeRuns(cur.r, op.base ?? [], op.runs, me, known, all), at: now };
   }
   return { blocks: out, gone: [...out2, ...gone].filter((r, i, l) => r.s.length < 1000 && l.indexOf(r) === i).slice(0, GONE_MAX) };
 }

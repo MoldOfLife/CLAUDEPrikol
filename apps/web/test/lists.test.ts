@@ -175,6 +175,32 @@ describe('/api/lists', () => {
     expect((await call(h, { a: 'save', id, w: ['danu'], ops: [] }, a)).list.w).toEqual(['danu']);
     expect((await call(h, { a: 'get', id }, b)).status).toBe(404);
   });
+  it('the admin reads hidden text and every list, opens nothing to others, and nobody is told who it is', async () => {
+    const h = makeLists({ ...ENV, TEAM_NAMES: `${ENV.TEAM_NAMES}, boris=c@example.com`, LISTS_ADMIN: 'boris' }, fetch, memoryStore());
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => hdr(`${x}@example.com`)), id = 'list001', two = 'list002';
+    const secret = { s: 'тайна', by: 'danu', w: 'olga', o: 'danu' }, runs = [{ s: 'всем ', by: 'danu' }, secret, { s: ' конец', by: 'danu' }];
+    await call(h, { a: 'save', id, fresh: true, ops: [set('aaaaaa', runs)] }, a);
+    await call(h, { a: 'save', id: two, fresh: true, w: ['olga'], ops: [set('bbbbbb', [{ s: 'для Оли', by: 'danu' }])] }, a);
+    const r = await call(h, { a: 'get', id }, c);
+    expect(r.list.blocks[0].r).toEqual(runs); // from whom and for whom
+    expect((await call(h, { a: 'index' }, c)).lists).toHaveLength(2);
+    // he writes next to it: his letters stand where he put them, the hidden piece stays hidden
+    const next = [runs[0], secret, { s: '! конец', by: 'danu' }];
+    const w = await call(h, { a: 'save', id, ops: [{ ...set('aaaaaa', next), base: runs }] }, c);
+    expect(w.list.blocks[0].r).toEqual([runs[0], secret, { s: '!', by: 'boris' }, { s: ' конец', by: 'danu' }]);
+    // he can open neither the text nor the list
+    const base = w.list.blocks[0].r, open = base.map((x: R) => (x.w ? { s: x.s, by: x.by } : x));
+    expect((await call(h, { a: 'save', id, ops: [{ ...set('aaaaaa', open), base }] }, c)).list.blocks[0].r[1]).toEqual(secret);
+    expect((await call(h, { a: 'save', id: two, w: [], ops: [] }, c)).error).toBe('owner');
+    // everybody knows that there is an admin, nobody hears who
+    const seen = await call(h, { a: 'get', id }, b);
+    expect([seen.adm, Object.keys(seen).sort().join()]).toEqual([true, 'adm,list,local,me,status,team']);
+    expect((await call(makeLists(ENV, fetch, memoryStore()), { a: 'index' }, a)).adm).toBe(false);
+    // without the setting the same person sees nothing of it
+    const plain = makeLists({ ...ENV, TEAM_NAMES: `${ENV.TEAM_NAMES}, boris=c@example.com`, LISTS_ADMIN: 'x:c' }, fetch, memoryStore());
+    await call(plain, { a: 'save', id, fresh: true, ops: [set('aaaaaa', runs)] }, a);
+    expect(JSON.stringify(await call(plain, { a: 'get', id }, c))).not.toMatch(/тайна/);
+  });
   it('a week later the list is gone', async () => {
     const h = makeLists(ENV, fetch, memoryStore());
     await call(h, { a: 'save', id: 'list001', fresh: true, ops: [set('aaaaaa', [{ s: 'x', by: 'danu' }])] }, hdr('a@example.com'));

@@ -9,8 +9,7 @@ export interface Ch { c: string; f: string; by: string; w: string; o: string }
 export type Op = { k: 'set' | 'del'; id: string };
 
 export const diffOps = core.diffOps as (from: Block[], to: Block[]) => Op[];
-export const applyOps = core.applyOps as (b: Block[], ops: Op[], me: string, now: number, o?: { gone?: Run[]; trust?: boolean }) => { blocks: Block[] };
-export const viewFor = core.viewFor as (b: Block[], me: string) => Block[];
+export const applyOps = core.applyOps as (b: Block[], ops: Op[], me: string, now: number, o?: { gone?: Run[]; trust?: boolean; all?: boolean }) => { blocks: Block[] };
 export const toChars = core.toChars as (r: Run[]) => Ch[];
 export const toRuns = core.toRuns as (c: Ch[]) => Run[];
 export const textOf = core.textOf as (r: Run[]) => string;

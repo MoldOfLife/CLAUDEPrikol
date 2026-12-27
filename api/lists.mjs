@@ -8,7 +8,9 @@
  * Nothing from a list is written to logs.
  *
  * Actions: "index" (lists of the week), "get", "save" (changes, see listcore), "subjects" (the AI marks e-mail subjects).
- * Settings: TEAM_NAMES="sveat=mail, olga=mail, …"; the database (see liststore); GEMINI_API_KEY for "subjects".
+ * One person may be the admin of the site (LISTS_ADMIN, an id from TEAM_NAMES): reads hidden text and all lists, but
+ * cannot open them to others. The page tells everybody that there is an admin (`adm`), never who it is.
+ * Settings: LISTS_ADMIN; TEAM_NAMES="sveat=mail, olga=mail, …"; the database (see liststore); GEMINI_API_KEY for "subjects".
  */
 import { createHash } from 'node:crypto';
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
@@ -53,7 +55,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
   }
 
   /** Out of date or not for me: the same answer, so nobody learns that the list is there. */
-  const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now) => l.at + WEEK_MS > now && seesList(l, me);
+  const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now, /** @type {boolean} */ all) => l.at + WEEK_MS > now && seesList(l, me, all);
 
   return async function handler(/** @type {any} */ req, /** @type {any} */ res, now = Date.now()) {
     const cfg = authConfig(env);
@@ -79,16 +81,17 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
       return sendJson(res, big ? 413 : 400, { error: big ? 'size' : 'input' });
     }
     const a = body?.a;
-    const who = { me, team: TEAM, local };
-    const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], rev: l.rev, blocks: viewFor(l.blocks, me).map(({ mh: _mh, ...b }) => b) });
+    const admin = String(env.LISTS_ADMIN ?? '').trim().toLowerCase(), adm = TEAM.includes(admin), all = adm && me === admin;
+    const who = { me, team: TEAM, local, adm };
+    const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], rev: l.rev, blocks: viewFor(l.blocks, me, all).map(({ mh: _mh, ...b }) => b) });
 
     try {
       if (a === 'index') {
-        const lists = (await s.all(now)).filter((/** @type {any} */ l) => mine(l, me, now)).sort((/** @type {any} */ x, /** @type {any} */ y) => y.at - x.at);
+        const lists = (await s.all(now)).filter((/** @type {any} */ l) => mine(l, me, now, all)).sort((/** @type {any} */ x, /** @type {any} */ y) => y.at - x.at);
         return sendJson(res, 200, {
           ...who,
           lists: lists.map((/** @type {any} */ l) => {
-            const v = viewFor(l.blocks, me);
+            const v = viewFor(l.blocks, me, all);
             const first = v.find((b) => textOf(b.r).trim());
             const people = [...new Set([l.by, ...v.flatMap((b) => b.r.map((r) => r.by))])];
             const tasks = v.filter((b) => b.t === 'ck' && b.r.length);
@@ -101,7 +104,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
 
       if (a === 'get') {
         const l = await s.get(id);
-        if (!l || !mine(l, me, now)) return sendJson(res, 404, { error: 'gone' });
+        if (!l || !mine(l, me, now, all)) return sendJson(res, 404, { error: 'gone' });
         return sendJson(res, 200, body.rev === l.rev ? { ...who, same: true, rev: l.rev } : { ...who, list: shown(l) });
       }
 
@@ -111,10 +114,10 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
         if (!ops || to === null) return sendJson(res, 400, { error: 'input' });
         for (let i = 0; i < 6; i++) {
           const l = await s.get(id);
-          if (l ? !mine(l, me, now) : body.fresh !== true) return sendJson(res, 404, { error: 'gone' });
+          if (l ? !mine(l, me, now, all) : body.fresh !== true) return sendJson(res, 404, { error: 'gone' });
           const was = l ?? { id, at: now, by: me, rev: 0, blocks: [], gone: [] };
           if (to !== undefined && was.by !== me) return sendJson(res, 403, { error: 'owner' });
-          const next = applyOps(was.blocks, ops, me, now, { gone: was.gone });
+          const next = applyOps(was.blocks, ops, me, now, { gone: was.gone, all });
           // the marks of the AI belong to the text it read: a changed line is looked at again
           const blocks = next.blocks.map((b) => { if (!b.mh || b.mh === hash(openText(b))) return b; const { m: _m, mh: _mh, ...rest } = b; return rest; });
           const list = { ...was, ...(to === undefined ? {} : { w: to }), gone: next.gone, blocks, rev: was.rev + 1 };
@@ -127,7 +130,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
       if (a === 'subjects') {
         const ids = Array.isArray(body.blocks) ? body.blocks.filter(okId).slice(0, 12) : [];
         const l = await s.get(id);
-        if (!l || !mine(l, me, now)) return sendJson(res, 404, { error: 'gone' });
+        if (!l || !mine(l, me, now, all)) return sendJson(res, 404, { error: 'gone' });
         if (l.w) return sendJson(res, 200, { ...who, list: shown(l) }); // for chosen people only: like hidden text, not for the AI
         const ask = l.blocks.flatMap((/** @type {any} */ b) => {
           const text = openText(b);

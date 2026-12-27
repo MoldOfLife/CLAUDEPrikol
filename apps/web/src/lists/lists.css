@@ -98,7 +98,8 @@
 .liOnly{background:#EC0000;border-color:#EC0000;color:#fff}
 .liOnly:hover{background:#FF1F1F;border-color:#FF1F1F}
 .liAll{background:none;border-color:var(--text)}
-.liEyes{display:grid;gap:.4em;margin-top:.6em;padding-top:1em;border-top:1px solid var(--border);font-size:.92em}
+.liAdm{display:flex;gap:.6em;margin:auto 0 0;padding-top:1.2em;color:var(--text2);font-size:.8em;line-height:1.45}
+.liAdm .ic{flex:none;width:1.3em;height:1.3em}
 /* one colour for each person; blue and red are taken by the subjects and the hidden text */
 .lists{--who:var(--text2)}
 .by-sveat{--who:#FBBF24}.by-olga{--who:#F472B6}.by-damian{--who:#2DD4BF}.by-danu{--who:#4ADE80}.by-augustin{--who:#C084FC}.by-ion{--who:#FB923C}.by-boris{--who:#BEF264}.by-timur{--who:#E7E5E4}.by-x{--who:#A8A29E}

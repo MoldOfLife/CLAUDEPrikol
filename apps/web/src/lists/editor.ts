@@ -1,4 +1,4 @@
-import { applyOps, diffOps, match, mayHide, newId, subjectSpans, textOf, toChars, toRuns, viewFor, type Block, type BlockType, type Ch } from './core';
+import { applyOps, diffOps, match, mayHide, newId, subjectSpans, textOf, toChars, toRuns, type Block, type BlockType, type Ch } from './core';
 
 /**
  * The text of a list on the page. `blocks` is the truth; the page is only its picture. Plain typing is left to the
@@ -23,7 +23,6 @@ export class Editor {
   private future: Step[] = [];
   private next = ''; // looks switched on for the next letter
   private composing = false;
-  private as: string | null = null; // looking with someone else's eyes: read only
   private off: (() => void)[] = [];
   private closed = false;
   private over: Element | null = null; // the eye under the pointer
@@ -42,12 +41,12 @@ export class Editor {
       if (!s || this.same(s)) return;
       e.preventDefault();
       e.clipboardData?.setData('text/plain', this.textIn(s));
-      if (k === 'cut' && !this.as) this.replace(s, ['']);
+      if (k === 'cut' && !this.closed) this.replace(s, ['']);
     });
     on(el, 'drop', (e: Event) => e.preventDefault());
     on(el, 'mousedown', (e: MouseEvent) => {
       const ln = (e.target as HTMLElement).closest<HTMLElement>('.ln.t-ck');
-      if (!ln || this.as || e.clientX - ln.getBoundingClientRect().left > parseFloat(getComputedStyle(ln).paddingLeft)) return;
+      if (!ln || this.closed || e.clientX - ln.getBoundingClientRect().left > parseFloat(getComputedStyle(ln).paddingLeft)) return;
       e.preventDefault();
       this.toggleDone(ln.dataset.id!);
     });
@@ -75,13 +74,12 @@ export class Editor {
   // ---- drawing ----
   load(blocks: Block[]) { this.past = []; this.future = []; this.blocks = blocks; this.fill(); this.draw(); }
   private fill() { if (!this.blocks.length) this.blocks = [{ id: newId(), t: 'p', r: [], at: Date.now() }]; }
-  lookAs(who: string | null) { this.as = who; this.el.contentEditable = who || this.closed ? 'false' : 'true'; this.draw(); }
 
   /** The list is no longer there for me: it can be read and copied, but not written into nowhere. */
   lock() { this.closed = true; this.el.contentEditable = 'false'; }
 
   draw() {
-    const list = this.as ? viewFor(this.blocks, this.as) : this.blocks;
+    const list = this.blocks;
     const have = new Map([...this.el.children].map((c) => [(c as HTMLElement).dataset.id, c as HTMLElement]));
     let who = '';
     list.forEach((b, i) => {
@@ -195,7 +193,7 @@ export class Editor {
     return [{ i: s[0].i, o: a }, { i: s[0].i, o: b }];
   }
   private tell() {
-    const s = this.as ? null : this.sel();
+    const s = this.sel();
     if (!s || !this.blocks[s[0].i]) return this.h.sel(null);
     const r = this.same(s) ? this.hiddenAt(s) : s, l = r ? this.letters(r) : [];
     const hid = l.filter((x) => x.w), left = toChars(this.blocks[s[0].i].r)[s[0].o - 1];
@@ -228,7 +226,7 @@ export class Editor {
     if (!s) return;
     // only my own change is taken back: what others wrote since stays
     const ops = back ? diffOps(s.after, s.before) : diffOps(s.before, s.after);
-    this.blocks = applyOps(this.blocks, ops, this.me, Date.now(), { trust: true }).blocks;
+    this.blocks = applyOps(this.blocks, ops, this.me, Date.now(), { trust: true, all: true }).blocks;
     this.fill();
     to.push(s);
     this.draw();
@@ -259,7 +257,7 @@ export class Editor {
   }
   insert(text: string) {
     const s = this.sel();
-    if (!s || this.as || !text) return;
+    if (!s || this.closed || !text) return;
     this.replace(s, text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').slice(0, 300));
   }
   private enter(s: [Pos, Pos]) {
@@ -280,7 +278,7 @@ export class Editor {
 
   private before(e: InputEvent) {
     const s = this.sel(), k = e.inputType;
-    if (this.as || !s) { e.preventDefault(); return; }
+    if (this.closed || !s) { e.preventDefault(); return; }
     if (k === 'insertParagraph' || k === 'insertLineBreak') { e.preventDefault(); this.enter(s); return; }
     if (k.startsWith('format') || k.startsWith('history') || k === 'insertFromDrop' || k === 'insertFromPaste' || k === 'deleteByDrag') { e.preventDefault(); return; }
     if (this.composing || k === 'insertCompositionText') return;
@@ -334,14 +332,14 @@ export class Editor {
   // ---- the buttons ----
   flag(f: string) {
     const s = this.sel();
-    if (!s || this.as) return;
+    if (!s || this.closed) return;
     if (this.same(s)) { this.next = this.next.includes(f) ? this.next.replace(f, '') : this.next + f; this.tell(); return; }
     const on = this.letters(s).every((x) => x.f.includes(f));
     this.commit(this.each(s, (x) => ({ ...x, f: [...'bishc'].filter((y) => (y === f ? !on : x.f.includes(y))).join('') })), s);
   }
   type(t: BlockType) {
     const s = this.sel();
-    if (!s || this.as) return;
+    if (!s || this.closed) return;
     const [a, b] = s, end = b.i > a.i && b.o === 0 ? b.i - 1 : b.i;
     const all = this.blocks.slice(a.i, end + 1).every((x) => x.t === t);
     this.commit(this.blocks.map((x, i) => (i >= a.i && i <= end ? { ...x, t: all ? 'p' as const : t, d: false } : x)), s);
@@ -351,7 +349,7 @@ export class Editor {
   hide(who: string[]): boolean {
     let s = this.sel();
     if (s && this.same(s)) s = this.hiddenAt(s);
-    if (!s || this.as) return false;
+    if (!s || this.closed) return false;
     const w = [...who].sort().join(',');
     this.commit(this.each(s, (x) => (mayHide(x, this.me) ? { ...x, w, o: w ? this.me : '' } : x)), s);
     return true;
@@ -361,7 +359,7 @@ export class Editor {
   receive(list: Block[], sent: Block[]) {
     const mine = diffOps(sent, this.blocks), s = this.sel(), old = this.blocks, top = this.past[this.past.length - 1];
     if (top) top.typing = 0; // Undo of what I type next must not reach back over this
-    this.blocks = mine.length ? applyOps(list, mine, this.me, Date.now(), { trust: true }).blocks : list;
+    this.blocks = mine.length ? applyOps(list, mine, this.me, Date.now(), { trust: true, all: true }).blocks : list;
     this.fill();
     if (this.composing) return; // drawn when the letter is finished
     const keep = s?.map((p) => {

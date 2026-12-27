@@ -95,7 +95,7 @@ const { 'Content-Security-Policy': _csp, ...devHeaders } = SECURITY_HEADERS as R
 
 // Server-only settings for /api on the local servers (never VITE_*, never sent to the page).
 const serverEnv = loadEnv('production', fileURLToPath(new URL('../..', import.meta.url)), '');
-for (const k of ['HERE_API_KEY', 'VALHALLA_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AUTH_SECRET', 'AUTH_ORIGIN', 'ALLOWED_EMAILS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'SITE_PRIVATE', 'TEAM_NAMES', 'KV_REST_API_URL', 'KV_REST_API_TOKEN']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
+for (const k of ['HERE_API_KEY', 'VALHALLA_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AUTH_SECRET', 'AUTH_ORIGIN', 'ALLOWED_EMAILS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'SITE_PRIVATE', 'TEAM_NAMES', 'LISTS_ADMIN', 'KV_REST_API_URL', 'KV_REST_API_TOKEN']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
 
 export default defineConfig({
   plugins: [react(), localApi(), ocrFiles()],

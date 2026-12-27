@@ -7,7 +7,7 @@ export class ListError extends Error { constructor(readonly code: Code) { super(
 export interface ListInfo { id: string; at: number; by: string; w: string[]; people: string[]; title: string; left: number; tasks: number }
 /** `w`: the people the list is for; empty = everybody. */
 export interface ListData { id: string; at: number; by: string; w: string[]; rev: number; blocks: Block[] }
-export interface Answer { me: string; team: string[]; local: boolean; lists?: ListInfo[]; list?: ListData; same?: boolean }
+export interface Answer { me: string; team: string[]; local: boolean; /** the site has an admin who also sees hidden text */ adm: boolean; lists?: ListInfo[]; list?: ListData; same?: boolean }
 
 const PERSON = 'lists.person'; // only on the dev server of this computer, where there is no sign-in
 export const localPerson = { get: () => { try { return sessionStorage.getItem(PERSON) ?? ''; } catch { return ''; } }, set: (v: string) => { try { sessionStorage.setItem(PERSON, v); } catch { /* ignore */ } } };
