@@ -820,7 +820,7 @@ function AccountBlock() {
       {acc.email ? (
         <div className="accountRow">
           <span className="muted small">{t.signedAs}</span> <b className="accEmail">{acc.email}</b>
-          <button className="textBtn" onClick={() => { void signOut().then(reload); }}>{t.signOut}</button>
+          <button className="textBtn" onClick={() => { void signOut().then(() => { reload(); window.location.assign('/'); }); }}>{t.signOut}</button>
         </div>
       ) : (
         <>

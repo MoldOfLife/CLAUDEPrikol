@@ -11,13 +11,17 @@ import routeHandler from '../../api/route.mjs';
 import aiHandler from '../../api/ai.mjs';
 // @ts-ignore plain JS module shared with the Vercel functions
 import { authRoute } from '../../api/_lib/auth.mjs';
+// @ts-ignore plain JS module shared with /middleware.ts
+import { nodeGate } from '../../api/_lib/gate.mjs';
 // @ts-ignore plain JS module shared with vercel.json (a test keeps them equal)
 import { SECURITY_HEADERS } from '../../security/headers.mjs';
 
 /** /api/census on the local servers too (on Vercel it is the function in /api). */
 function localApi(): Plugin {
   // returns nothing on purpose: a returned function would be run by Vite as a late hook
-  const mount = (server: { middlewares: { use: (path: string, fn: (req: any, res: any) => void) => void } }): void => {
+  const mount = (server: { middlewares: { use: (...a: any[]) => void } }): void => {
+    // SITE_PRIVATE=1: the same team-only gate as on Vercel, before anything else is served
+    server.middlewares.use((req: any, res: any, next: () => void) => { if (nodeGate(req, res)) next(); });
     server.middlewares.use('/api/census', (req, res) => {
       req.url = '/api/census' + (req.url ?? '');
       void censusHandler(req, res);
@@ -83,7 +87,7 @@ const { 'Content-Security-Policy': _csp, ...devHeaders } = SECURITY_HEADERS as R
 
 // Server-only settings for /api on the local servers (never VITE_*, never sent to the page).
 const serverEnv = loadEnv('production', fileURLToPath(new URL('../..', import.meta.url)), '');
-for (const k of ['HERE_API_KEY', 'VALHALLA_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AUTH_SECRET', 'AUTH_ORIGIN', 'ALLOWED_EMAILS', 'GEMINI_API_KEY', 'GEMINI_MODEL']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
+for (const k of ['HERE_API_KEY', 'VALHALLA_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AUTH_SECRET', 'AUTH_ORIGIN', 'ALLOWED_EMAILS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'SITE_PRIVATE']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
 
 export default defineConfig({
   plugins: [react(), localApi(), ocrFiles()],
