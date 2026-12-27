@@ -534,7 +534,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         )}
         <header className="phead">
           <div className="brand">
-            <img src="/icon-64.png" alt="" width="28" height="28" />
+            <img src="/logo.png" alt="" width="54" height="37" />
             <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)}</span></div>
           </div>
           <nav className="headBtns" aria-label="HOS ETA">

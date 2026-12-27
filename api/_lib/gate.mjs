@@ -9,7 +9,7 @@
  */
 import { authConfig, sessionEmail } from './auth.mjs';
 
-const OPEN = new Set(['/signin.html', '/signin.css', '/signin.js', '/manifest.webmanifest', '/icon.svg', '/icon-32.png', '/icon-64.png', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.ico']);
+const OPEN = new Set(['/signin.html', '/signin.css', '/signin.js', '/manifest.webmanifest', '/icon-32.png', '/icon-64.png', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.ico']);
 const OPEN_PREFIX = ['/api/auth/'];
 
 export const sitePrivate = (env = process.env) => String(env.SITE_PRIVATE ?? '').trim() === '1';

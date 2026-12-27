@@ -13,7 +13,7 @@ export const config = { runtime: 'nodejs' };
 
 type Env = Record<string, string | undefined>;
 
-const OPEN = new Set(['/signin.html', '/signin.css', '/signin.js', '/manifest.webmanifest', '/icon.svg', '/icon-32.png', '/icon-64.png', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.ico']);
+const OPEN = new Set(['/signin.html', '/signin.css', '/signin.js', '/manifest.webmanifest', '/icon-32.png', '/icon-64.png', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/favicon.ico']);
 const OPEN_PREFIX = ['/api/auth/'];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
