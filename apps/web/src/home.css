@@ -1,0 +1,49 @@
+/* The start screen. Everything is measured by --ph, the height of the photo, so it keeps its shape on every monitor. */
+.home{--ph:clamp(280px,min(68dvh,42vw),900px);height:100%;overflow:auto;display:grid;align-content:safe center;justify-content:center;grid-template-columns:minmax(0,calc(var(--ph)*2.05));padding:20px clamp(20px,4vw,72px);background:#000;color:#fff}
+.homeIn{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:calc(var(--ph)*.032)}
+.homeTop{grid-column:1/-1;display:grid;gap:.7em;margin-bottom:calc(var(--ph)*.02)}
+.homeTop h1{margin:0;font-size:max(23px,calc(var(--ph)*.061));line-height:1.12;font-weight:700;letter-spacing:-.022em;text-wrap:balance}
+.homeTop h1>span{display:inline-block;vertical-align:top;overflow:hidden;padding-bottom:.14em;margin-bottom:-.14em;white-space:pre}
+.homeTop h1>span>span{display:inline-block;animation:wordUp .7s var(--easeOut) both;animation-delay:calc(var(--i)*28ms)}
+.homeTop p{margin:0;max-width:82ch;font-size:max(15px,calc(var(--ph)*.031));line-height:1.45;color:#B4B4BC;text-wrap:pretty;animation:homeFade .8s .42s both}
+
+.homeNav{display:grid;grid-template-rows:1fr 1fr;gap:inherit}
+.homeBtn{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:flex-end;justify-content:space-between;padding:calc(var(--ph)*.04) calc(var(--ph)*.05);border:max(2px,calc(var(--ph)*.0045)) solid #fff;border-radius:calc(var(--ph)*.042);color:#fff;font-size:calc(var(--ph)*.125);font-weight:700;letter-spacing:-.035em;line-height:1;text-decoration:none;transition:color .3s,transform .35s var(--easeOut);animation:homeSide .8s .16s var(--easeOut) both}
+.homeBtn+.homeBtn{animation-delay:.25s}
+.homeBtn.red{background:#EC0000;border-color:#EC0000}
+/* the second colour comes in from the left, the way the arrow points */
+.homeBtn::before{content:"";position:absolute;z-index:-1;inset:-2px;background:#fff;transform:scaleX(0);transform-origin:left;transition:transform .5s var(--easeOut)}
+.homeBtn:is(:hover,:focus-visible){color:#000;background:#fff;transition:color .3s,transform .35s var(--easeOut),background-color 0s .4s}
+.homeBtn:is(:hover,:focus-visible)::before{transform:none}
+.homeBtn.red:is(:hover,:focus-visible){color:#EC0000}
+.homeBtn:focus-visible{outline:3px solid var(--route);outline-offset:4px}
+.homeBtn .ic{width:.8em;height:.8em;transition:transform .5s var(--easeOut)}
+.homeBtn:is(:hover,:focus-visible) .ic{transform:translateX(.14em)}
+.homeBtn:active{transform:scale(.985)}
+
+/* the photo is two halves: they slide in from above and from below and meet at the seam (218 of 323 px);
+   it is a little larger than its frame, which hides the light line at its left edge */
+.duo{position:relative;height:var(--ph);aspect-ratio:323/530;overflow:hidden;border-radius:calc(var(--ph)*.042);transform:perspective(1300px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .6s var(--easeOut)}
+.duo img{position:absolute;left:-1%;top:-.5%;width:101%;height:101%;max-width:none;opacity:0;transition:filter .45s}
+.duo .l{clip-path:inset(0 32% 0 0)}
+.duo .r{clip-path:inset(0 0 0 67.8%)}
+.duo.on img{opacity:1;animation:halfUp 1s .12s var(--easeOut) both}
+.duo.on .r{animation-name:halfDown}
+.duo.on::after{content:"";position:absolute;left:67.4%;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;opacity:0;animation:seam .9s .62s var(--easeOut)}
+/* each button has its half */
+.home:has(.homeBtn.red:is(:hover,:focus-visible)) .duo .r,.home:has(.homeBtn:not(.red):is(:hover,:focus-visible)) .duo .l{filter:brightness(.28) saturate(.3)}
+
+@keyframes wordUp{from{transform:translateY(110%)}}
+@keyframes homeFade{from{opacity:0}}
+@keyframes homeSide{from{opacity:0;transform:translateX(-56px)}}
+@keyframes halfUp{from{transform:translateY(101%)}}
+@keyframes halfDown{from{transform:translateY(-101%)}}
+@keyframes seam{0%{opacity:1;transform:scaleY(0)}45%{opacity:1;transform:none}100%{opacity:0}}
+
+@media (max-width:760px){
+  .home{--ph:min(150vw,520px);align-content:start;grid-template-columns:minmax(0,1fr);padding-block:28px}
+  .homeIn{grid-template-columns:minmax(0,1fr);gap:16px}
+  .homeNav{grid-template-rows:none;grid-auto-rows:minmax(104px,auto)}
+  .homeBtn{padding:18px 20px;font-size:40px;border-radius:18px}
+  .duo{justify-self:center;border-radius:18px;max-width:100%}
+}
