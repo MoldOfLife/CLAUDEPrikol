@@ -6,6 +6,7 @@
 import type { Appt } from '../apptTime';
 import { emptyField, type Field, type Form, type FormStop, blankStop } from './fill';
 import type { ReadResult } from './read';
+import type { Line, Spot } from './rateCon';
 
 export interface AiStop {
   type: 'pickup' | 'delivery'; name: string; address: string; date: string; timeFrom: string; timeTo: string;
@@ -48,6 +49,93 @@ export async function aiRead(parts: AiPart[], signal?: AbortSignal): Promise<{ r
   const j = await post({ task: 'read', parts }, signal);
   if (!j?.reading || !Array.isArray(j.reading.stops)) throw new AiError('fail');
   return { reading: j.reading as AiReading, leftToday: Number(j.leftToday) || 0 };
+}
+
+// ---- ask the document ----
+
+export interface AiQuote { text: string; page: number }
+export interface AiAnswer { found: boolean; answer: string; quotes: AiQuote[] }
+
+/** Ready questions: the label is shown in the app language, the question goes to the AI in English. */
+export const PRESETS = {
+  lumper: 'Is lumper paid or reimbursed to the carrier? By whom, how (receipt needed?) and up to what amount?',
+  detention: 'Is detention paid? After how many free hours, at what rate, and what proof is needed?',
+  tonu: 'Is TONU (truck ordered not used) paid, and how much?',
+  layover: 'Is layover paid, and how much?',
+  late: 'Are there fines or deductions for being late, missing an appointment, or not sharing tracking?',
+} as const;
+export type Preset = keyof typeof PRESETS;
+
+export async function aiAsk(parts: AiPart[], question: string, lang: string, signal?: AbortSignal): Promise<{ answer: AiAnswer; leftToday: number }> {
+  const j = await post({ task: 'ask', parts, question, lang }, signal);
+  const a = j?.answer;
+  if (!a || typeof a.found !== 'boolean' || !Array.isArray(a.quotes)) throw new AiError('fail');
+  const quotes = a.quotes.filter((q: any) => typeof q?.text === 'string').map((q: any) => ({ text: String(q.text), page: Number(q.page) || 0 }));
+  return { answer: { found: a.found && quotes.length > 0, answer: String(a.answer ?? ''), quotes }, leftToday: Number(j.leftToday) || 0 };
+}
+
+// ---- ask about the load: the ETA calculation plus the attached rate confirmation ----
+
+export interface LoadAnswer { found: boolean; answer: string; sources: ('trip' | 'document')[]; quotes: AiQuote[] }
+
+/** Ready questions about the load (label in the app language, the question in English). "pay" needs the rate con. */
+export const LOAD_PRESETS = {
+  ontime: 'Will the driver make every appointment? For each stop give the arrival and the appointment, and say which stop is late and by how much.',
+  rests: 'When and where will the driver take stops, the 10-hour rest or the 34-hour restart? Give the time, the mile and the nearest town.',
+  pay: 'What does the rate confirmation say about pay: the rate, lumper, detention, layover, TONU and fines?',
+  summary: 'Summarize this load in a few short lines: the stops with appointments and arrivals, the ETA, the rests on the way and anything important in the rate confirmation.',
+} as const;
+export type LoadPreset = keyof typeof LOAD_PRESETS;
+
+export async function aiLoad(trip: unknown, parts: AiPart[] | null, question: string, lang: string, signal?: AbortSignal): Promise<{ answer: LoadAnswer; leftToday: number }> {
+  const j = await post({ task: 'load', trip, ...(parts?.length ? { parts } : {}), question, lang }, signal);
+  const a = j?.answer;
+  if (!a || typeof a.found !== 'boolean' || typeof a.answer !== 'string') throw new AiError('fail');
+  const quotes: AiQuote[] = (Array.isArray(a.quotes) ? a.quotes : []).filter((q: any) => typeof q?.text === 'string').map((q: any) => ({ text: String(q.text), page: Number(q.page) || 0 }));
+  const sources = (Array.isArray(a.sources) ? a.sources : []).filter((x: unknown): x is 'trip' | 'document' => x === 'trip' || x === 'document');
+  return { answer: { found: a.found && !!a.answer, answer: a.answer, sources, quotes }, leftToday: Number(j.leftToday) || 0 };
+}
+
+const words = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9$]+/g, ' ').trim();
+
+/**
+ * Where a quote stands in the document read on this device: the lines that hold it, as one box on the page.
+ * null when it is not there (the AI must not be trusted blindly: such a quote is marked "not found in the text").
+ * Fuzzy, because OCR text has small mistakes: at least 80% of the quote's words in a run of up to 5 lines.
+ */
+export function findQuote(lines: Line[], quote: string, page = 0): Spot | null {
+  const want = words(quote).split(' ').filter((w) => w.length > 1);
+  if (!want.length) return null;
+  let best: { score: number; from: number; to: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    let seen = new Set<string>();
+    for (let k = i; k < Math.min(lines.length, i + 5) && lines[k].page === lines[i].page; k++) {
+      seen = new Set([...seen, ...words(lines[k].text).split(' ')]);
+      const score = want.filter((w) => seen.has(w)).length / want.length + (page && lines[i].page === page ? 0.01 : 0);
+      // a shorter run wins a tie: it marks the quote more exactly
+      if (!best || score > best.score + 1e-9 || (score > best.score - 1e-9 && k - i < best.to - best.from)) best = { score, from: i, to: k };
+      if (score >= 1) break;
+    }
+  }
+  if (!best || best.score < 0.8) return null;
+  const run = lines.slice(best.from, best.to + 1);
+  const first = run[0];
+  if (first.x < 0) return { page: first.page, x: first.x, y: first.y, w: first.w, h: first.h }; // text document: the line itself
+  const x = Math.min(...run.map((l) => l.x)), y = Math.min(...run.map((l) => l.y));
+  return { page: first.page, x, y, w: Math.max(...run.map((l) => l.x + l.w)) - x, h: Math.max(...run.map((l) => l.y + l.h)) - y };
+}
+
+// ---- message to the broker ----
+
+export interface LetterFacts {
+  kind: 'late' | 'ontime'; location: string; eta: string; dest: string; appointment: string; lateBy: string; note: string; reschedule: boolean;
+}
+
+/** Only these facts go to the AI: no document, no rate, no contacts. */
+export async function aiLetter(facts: LetterFacts, signal?: AbortSignal): Promise<{ text: string; leftToday: number }> {
+  const j = await post({ task: 'letter', facts }, signal);
+  if (typeof j?.letter?.text !== 'string' || !j.letter.text.trim()) throw new AiError('fail');
+  return { text: j.letter.text, leftToday: Number(j.leftToday) || 0 };
 }
 
 // ---- what is sent ----

@@ -11,11 +11,16 @@ const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Impor
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
-import { cumulative, TRUCK_MPH } from './geo';
+import { cumulative, pointAtMiles, TRUCK_MPH } from './geo';
+import { loadTowns, nearestTown, truckLocation } from './nearCity';
+import { durEn, tripFacts } from './tripFacts';
 import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
 import { Icon } from './icons';
-import { apptText, isTouch, RouteMore, routeLine, RouteStep, whereOf } from './RoutePanel';
-import { deadlineOf } from './apptTime';
+import { isTouch, RouteMore, routeLine, RouteStep } from './RoutePanel';
+import { checkAppointments } from './apptCheck';
+import { useClosing, usePresence } from './motion';
+import { loadDoc, type LoadDoc } from './loadDoc';
+const LoadAsk = lazy(() => import('./LoadAsk').then((m) => ({ default: m.LoadAsk })));
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
 import { cityState, short } from './PlaceInput';
@@ -240,6 +245,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [saveFx, setSaveFx] = useState<'' | 'shake' | 'saved'>('');
   const [broker, setBroker] = useState(false);
   const toast = useTrip((s) => s.toast);
+  // the toast slides away instead of vanishing
+  const { shown: toastShown, leaving: toastLeaving } = usePresence(toast);
   const [toastOpen, setToastOpen] = useState(false);
   const [toastUndo, setToastUndo] = useState(false);
   const say = (text: string, openSaved = false, undo = false) => {
@@ -361,12 +368,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const speedShown = vals.speed.trim() || SPEED_PROFILES[mode];
   const eta = calc ? formatInTz(calc.r.etaMs, tz.iana, locale) : null;
   const load = useTrip((s) => s.load);
-  const lastStop = placed[placed.length - 1];
-  const lastWhere = whereOf(lastStop?.place ?? null);
-  const lastDeadline = lastStop?.kind === 'delivery' ? deadlineOf(lastStop.info?.appt, lastWhere) : null;
-  const deadline = lastDeadline !== null && lastStop?.info?.appt
-    ? { ms: lastDeadline, label: t.deadline(t.kindDelivery, apptText(lastStop.info.appt, lastWhere, locale, t)) } : null;
-  const verdict = calc ? verdictOf(calc.r, calc.resting, deadline?.ms ?? null) : null;
+  const checks = useMemo(() => (calc ? checkAppointments(placed, calc.r.arrivals) : []), [calc, stops]); // eslint-disable-line react-hooks/exhaustive-deps
+  const verdict = calc ? verdictOf(calc.r, calc.resting, null, checks) : null;
   const verdictBad = !!verdict?.bad;
   const verdictWords = verdict
     ? (verdict.lateMin !== null ? (verdict.lateMin > 0 ? t.lateBy(fmtDuration(verdict.lateMin, t)) : t.onTime)
@@ -377,19 +380,55 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const text = `${load?.number ? `Load ${load.number}: ` : ''}ETA ${formatInTz(calc.r.etaMs, tz.iana, 'en-US')}`;
     void navigator.clipboard?.writeText(text).then(() => say(t.etaCopied), () => say(t.copyFailed));
   }
+  /** The trip in plain English for "Ask Gemini about this load": made only when a question is asked. */
+  async function loadFacts(signal: AbortSignal) {
+    if (!calc) throw new Error('no-eta');
+    const v = verdictOf(calc.r, calc.resting, null, checks);
+    const rest = v.restart ? '34-hour restart' : '10-hour rest';
+    const verdict = v.lateMin !== null ? (v.lateMin > 0 ? `Late by ${durEn(v.lateMin)} (the worst stop)` : 'On time for every appointment')
+      : v.later.length ? `Not enough hours: a ${rest} is needed on the way` : v.finishing ? 'The driver finishes the rest first, then has enough hours' : 'Enough hours, no rest needed on the way';
+    const cycle = vals.cycle.trim() || '70:00';
+    const hours = status === 'drive' ? `The driver is driving now; drive time left ${vals.drive.trim() || '0:00'}, cycle left ${cycle}`
+      : `The driver is ${status === 'sleeper' ? 'in the sleeper berth' : 'off duty'}, resting for ${durEn(restMin)} so far; cycle left ${cycle}`;
+    const st = trip.get();
+    const notes = [
+      'Arrival times do not wait for appointment windows to open: an early arrival is shown as is.',
+      st.source === 'osrm' ? 'The route was built for a car (truck routing was not available): miles and times are approximate.' : '',
+      manual ? 'Miles were typed by hand, not taken from a route.' : '',
+    ].filter(Boolean);
+    // where the rests are: the nearest town at that mile of the route (the towns list is on the device)
+    let near: ((mile: number) => string) | undefined;
+    const rt = st.routes[st.sel];
+    const towns = rt ? await loadTowns().catch(() => null) : null;
+    if (rt && towns) {
+      const cum = cumulative(rt.coords);
+      near = (mile) => {
+        const [lat, lon] = pointAtMiles(rt, cum, mile);
+        const n = nearestTown(lat, lon, towns);
+        return !n ? '' : n.miles < 2 ? `in ${n.town.name}, ${n.town.st}` : `${Math.round(n.miles)} mi from ${n.town.name}, ${n.town.st}`;
+      };
+    }
+    const truck = start ? await truckLocation(start, signal).catch(() => '') : '';
+    return tripFacts({ r: calc.r, checks, placed, tz: tz.iana, nowMs: Date.now(), truck, hours, verdict, load, notes, near });
+  }
   const undoRef = useRef<(() => void) | null>(null);
-  function fillFromImport({ stops, load: info }: { stops: RouteStop[]; load: LoadInfo }) {
+  function fillFromImport({ stops, load: info, doc }: { stops: RouteStop[]; load: LoadInfo; doc: LoadDoc | null }) {
     const before = trip.get();
     const prev = { stops: before.stops, load: before.load };
-    // the truck location stays; old stops and load details are replaced (Undo puts them back)
+    const prevDoc = loadDoc.get();
+    // the truck location stays; old stops, load details and rate con are replaced (Undo puts them back)
     trip.set({ stops, load: info, plan: null, hi: null });
-    undoRef.current = () => trip.set(prev);
+    loadDoc.set(doc);
+    undoRef.current = () => { trip.set(prev); loadDoc.set(prevDoc); };
     setImportIn(null);
     setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
     say(t.filled, false, true);
   }
   function newTrip() {
-    undoRef.current = clearRoute();
+    const undoRoute = clearRoute();
+    const prevDoc = loadDoc.get();
+    loadDoc.set(null); // the rate con goes with the trip
+    undoRef.current = () => { undoRoute(); loadDoc.set(prevDoc); };
     setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
     say(t.tripCleared, false, true);
   }
@@ -516,7 +555,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {calc && !hasErrs && (
                 <section className={`step ${activeStep === 3 ? 'active' : ''}`} aria-label={t.step3}>
                   <div className="stepHead"><span className="stepNum">3</span><h2>{t.step3}</h2></div>
-                  <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} deadline={deadline} />
+                  <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} checks={checks} />
+                  <Suspense fallback={null}><LoadAsk getFacts={loadFacts} onCopied={() => say(t.copied)} /></Suspense>
                 </section>
               )}
               {showStops && route && <StopsList />}
@@ -555,13 +595,13 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} initial={load?.number ?? ''} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
       )}
       {broker && calc && (
-        <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} from={start ? cityState(start) : ''} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
+        <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} truck={start} final={checks.find((c) => c.final) ?? null} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
           onClose={() => setBroker(false)} onCopied={() => say(t.bkCopied)} />
       )}
       <div className="toastWrap" aria-live="polite">
-        {toast && (
-          <div className="toast" role="status">
-            <span>{toast}</span>
+        {toastShown && (
+          <div className={`toast${toastLeaving ? ' leaving' : ''}`} role="status">
+            <span>{toastShown}</span>
             {toastOpen && <button onClick={() => { setView('saved'); trip.set({ toast: null }); if (!wide) setSnap('full'); }}>{t.open}</button>}
             {toastUndo && <button onClick={() => { undoRef.current?.(); undoRef.current = null; trip.set({ toast: null }); }}>{t.undo}</button>}
           </div>
@@ -672,13 +712,14 @@ function SaveSheet(p: { etaLabel: string; recent: string[]; initial: string; onS
   const [order, setOrder] = useState(p.initial);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
-  useEscape(p.onClose);
+  const [closing, close] = useClosing(p.onClose);
+  useEscape(close);
   const ok = order.trim().length > 0;
   return (
-    <div className="overlay" onClick={p.onClose}>
+    <div className={`overlay${closing ? ' closing' : ''}`} onClick={close}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="save-title" onClick={(e) => e.stopPropagation()}>
         <div className="dlgHead"><h2 id="save-title">{t.saveThisEta}</h2>
-          <button className="iconBtn" onClick={p.onClose} aria-label={t.close} title={t.close}><Icon name="close" /></button></div>
+          <button className="iconBtn" onClick={close} aria-label={t.close} title={t.close}><Icon name="close" /></button></div>
         <div className="sheetEta num">{p.etaLabel}</div>
         <label className="field">
           <span className="lbl">{t.order}</span>
@@ -837,7 +878,8 @@ const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(n
 /** The shortcut list (also opened from Settings). */
 function KeysHelp({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
-  useEscape(onClose);
+  const [closing, close] = useClosing(onClose);
+  useEscape(close);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   const label: Record<string, string> = {
@@ -846,11 +888,11 @@ function KeysHelp({ onClose }: { onClose: () => void }) {
   };
   const mac = isMac();
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className={`overlay${closing ? ' closing' : ''}`} onClick={close}>
       <div className="dialog keysDlg" role="dialog" aria-modal="true" aria-labelledby="keys-title" onClick={(e) => e.stopPropagation()}>
         <div className="impHead">
           <h2 id="keys-title">{t.keysTitle}</h2>
-          <button ref={ref} className="iconBtn" onClick={onClose} aria-label={t.close} title={t.close}>×</button>
+          <button ref={ref} className="iconBtn" onClick={close} aria-label={t.close} title={t.close}>×</button>
         </div>
         <dl className="keysList">
           {KEY_LIST.map((k) => (

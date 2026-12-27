@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { keyHint, useEscape } from './keys';
 const touchScreen = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 import * as maplibregl from 'maplibre-gl';
-import { LngLatBounds, Marker, Popup, type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl';
+import { LngLatBounds, Marker, Popup, type ExpressionSpecification, type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { formatDayInTz, formatInTz, formatTimeInTz } from '@hos/engine';
 import { fmtDuration, useI18n } from './i18n';
-import { cumulative, pointAtMiles, reversePlace, type Place, type Route } from './geo';
+import { cumulative, mercatorCum, pointAtMiles, reversePlace, type Place, type Route } from './geo';
 import { iconFor } from './weather';
 import { BRAND_TAG } from './stopsData';
 import { matchesFilter } from './alongRoute';
@@ -95,6 +95,21 @@ class MarkerGroup {
   clear() { this.undo.forEach((f) => f()); this.undo = []; this.list.forEach((m) => m.remove()); this.list = []; }
 }
 
+const DRAW_MS = 1400;
+/** Shows the main route up to share `p` of its length (1 = all, the plain line colour again). */
+function revealRoute(map: MLMap, p: number) {
+  if (!map.getLayer('main-line')) return;
+  const cut = (color: string): ExpressionSpecification | undefined => {
+    if (p >= 1) return undefined;
+    const at = Math.min(0.9995, Math.max(0.0001, p));
+    return ['interpolate', ['linear'], ['line-progress'], 0, color, at, color, at + 0.0004, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)'] as ExpressionSpecification;
+  };
+  try {
+    map.setPaintProperty('main-casing', 'line-gradient', cut(ROUTE.casing));
+    map.setPaintProperty('main-line', 'line-gradient', cut(ROUTE.main));
+  } catch { /* an old style without line metrics: the line simply shows whole */ }
+}
+
 /** Route miles at each vertex, scaled to the route's own length. */
 function milesAt(route: Route, cum: number[]) {
   const total = cum[cum.length - 1] || 1;
@@ -122,6 +137,8 @@ export function MapView() {
   const getMap = () => mapRef.current;
   const groups = useRef({ pins: new MarkerGroup(getMap), plan: new MarkerGroup(getMap), wx: new MarkerGroup(getMap) }).current;
   const stopMarkers = useRef<Marker[]>([]);
+  // pins already on the map (id + place): only a new or moved pin drops in with an animation
+  const seenPins = useRef(new Set<string>());
   const [ready, setReady] = useState(0); // bumps every time the style (re)loads
   const styleOk = useRef(false);
   const [layer, setLayer] = useState<MapLayer>(() => { try { return localStorage.getItem('map.layer') === '"satellite"' ? 'satellite' : 'scheme'; } catch { return 'scheme'; } });
@@ -283,7 +300,8 @@ export function MapView() {
     addSatellite(map, layer);
     if (map.getSource('route-main')) return;
     map.addSource('route-alts', { type: 'geojson', data: EMPTY });
-    map.addSource('route-main', { type: 'geojson', data: EMPTY, tolerance: 0.2, maxzoom: 20 }); // sub-pixel simplification only, full detail to zoom 20: the line stays on the road
+    // sub-pixel simplification only, full detail to zoom 20: the line stays on the road; lineMetrics lets a new route draw itself in
+    map.addSource('route-main', { type: 'geojson', data: EMPTY, tolerance: 0.2, maxzoom: 20, lineMetrics: true });
     const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
     map.addLayer({ id: 'alt-casing', type: 'line', source: 'route-alts', layout: round, paint: { 'line-color': '#5F86C4', 'line-width': 9, 'line-opacity': 0.6 } });
     map.addLayer({ id: 'alt-line', type: 'line', source: 'route-alts', layout: round, paint: { 'line-color': ['case', ['boolean', ['feature-state', 'hover'], false], ROUTE.altHover, ROUTE.alt], 'line-width': 6 } });
@@ -355,8 +373,10 @@ export function MapView() {
       if (!np) { flash(tRef.current.usOnly); m.setLngLat([prev.lon, prev.lat]); return; }
       apply(np);
     });
+    const seen = new Set<string>();
+    const drop = (key: string) => { seen.add(key); return seenPins.current.has(key) ? '' : ' drop'; };
     if (start) {
-      const m = g.add(el(trusted(`<div class="pin pin-a" title="">${iconSvg('truck')}</div>`)), [start.lat, start.lon], { z: 9, draggable: true });
+      const m = g.add(el(trusted(`<div class="pin pin-a${drop(`s|${start.lat}|${start.lon}`)}" title="">${iconSvg('truck')}</div>`)), [start.lat, start.lon], { z: 9, draggable: true });
       m.getElement().setAttribute('aria-label', tRef.current.truckNow);
       drag(m, start, setStart);
     }
@@ -366,13 +386,15 @@ export function MapView() {
     active.forEach((s, i) => {
       const final = i === active.length - 1;
       const text = s.kind === 'pickup' ? `P${nP > 1 ? ++pIdx : ''}` : s.kind === 'via' ? '' : `D${nD > 1 ? ++dIdx : ''}`;
+      const anim = drop(`${s.id}|${s.place!.lat}|${s.place!.lon}`);
       const pin = s.kind === 'via'
-        ? el(html`<div class="pin pin-via">${trusted(iconSvg('fuel'))}</div>`)
-        : el(html`<div class="pin pin-b ${final ? 'final' : s.kind}"><svg viewBox="0 0 32 42"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><b>${text}</b></div>`);
+        ? el(html`<div class="pin pin-via${anim}">${trusted(iconSvg('fuel'))}</div>`)
+        : el(html`<div class="pin pin-b ${final ? 'final' : s.kind}${anim}"><svg viewBox="0 0 32 42"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><b>${text}</b></div>`);
       const m = g.add(pin, [s.place!.lat, s.place!.lon], { z: 8, anchor: s.kind === 'via' ? 'center' : 'bottom', draggable: true });
       drag(m, s.place!, (p) => setStopPlace(s.id, p));
       stopMarkers.current.push(m);
     });
+    seenPins.current = seen;
   }, [pinKey, ready > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- building outlines and the last meters from the truck entry to the building ----
@@ -400,7 +422,7 @@ export function MapView() {
     mapRef.current.fitBounds(route ? boundsOf(route.coords) : boundsOf([[LOWER48[0][1], LOWER48[0][0]], [LOWER48[1][1], LOWER48[1][0]]]), { padding: pad(), duration: reducedMotion() ? 0 : 1000 });
   }, [fit]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- draw routes: the new line draws in from the truck, the truck riding its tip (~1.2 s) ----
+  // ---- draw routes: the new line draws in from the truck at an even pace, the truck riding its tip (~1.4 s) ----
   useEffect(() => {
     const map = mapRef.current;
     const alts = map?.getSource('route-alts') as GeoJSONSource | undefined;
@@ -417,28 +439,37 @@ export function MapView() {
       if (Date.now() - focusAt.current < 15_000) focusAt.current = 0; // keep looking at the address just picked
       else map.fitBounds(boundsOf(r.coords), { padding: pad(), duration: reducedMotion() ? 0 : 900, maxZoom: 12 });
     }
-    if (!fresh || reducedMotion() || document.hidden) { main.setData(line(r.coords)); return; }
-    const t0 = performance.now();
+    if (!fresh || reducedMotion() || document.hidden) { revealRoute(map, 1); main.setData(line(r.coords)); return; }
+    // The whole line is set once; a gradient over its length shows only the part already "driven".
+    // Progress is measured the way the map measures the line (Web Mercator), so the truck stays on the tip.
     const n = r.coords.length;
+    const cum = mercatorCum(r.coords);
+    const total = cum[n - 1] || 1;
+    revealRoute(map, 0);
+    main.setData(line(r.coords));
+    const t0 = performance.now();
     const truck = truckMarker(map, r.coords[0]);
     let deg = n > 1 ? bearing(r.coords[0], r.coords[Math.min(n - 1, 3)]) : 0;
-    let raf = 0;
+    let raf = 0, j = 1;
+    const finish = () => { revealRoute(map, 1); truck.getElement().animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' }).finished.then(() => truck.remove(), () => truck.remove()); };
     const step = () => {
-      const k = Math.min(1, (performance.now() - t0) / 1200);
-      const e = 1 - (1 - k) ** 3;
-      const end = Math.max(2, Math.ceil(n * e));
-      main.setData(line(r.coords.slice(0, end)));
-      const tip = r.coords[end - 1];
-      const back = r.coords[Math.max(0, end - 6)];
-      if (tip !== back) deg = turnToward(deg, bearing(back, tip), 0.25);
+      const k = Math.min(1, (performance.now() - t0) / DRAW_MS);
+      const e = k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2; // ease in and out: starts, glides, settles
+      const d = total * e;
+      while (j < n - 1 && cum[j] < d) j++;
+      const a = r.coords[j - 1] ?? r.coords[0], b = r.coords[j] ?? a;
+      const f = Math.min(1, Math.max(0, (d - cum[j - 1]) / ((cum[j] - cum[j - 1]) || 1)));
+      const tip: LL = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+      const back = r.coords[Math.max(0, j - 4)];
+      if (back[0] !== tip[0] || back[1] !== tip[1]) deg = turnToward(deg, bearing(back, tip), 0.2);
+      revealRoute(map, e);
       truck.setLngLat([tip[1], tip[0]]).setRotation(deg);
-      if (k < 1) raf = requestAnimationFrame(step);
-      else { truck.getElement().animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' }).finished.then(() => truck.remove(), () => truck.remove()); }
+      if (k < 1) raf = requestAnimationFrame(step); else finish();
     };
     raf = requestAnimationFrame(step);
-    const onHide = () => { if (document.hidden) { cancelAnimationFrame(raf); main.setData(line(r.coords)); truck.remove(); } };
+    const onHide = () => { if (document.hidden) { cancelAnimationFrame(raf); revealRoute(map, 1); truck.remove(); } };
     document.addEventListener('visibilitychange', onHide);
-    return () => { cancelAnimationFrame(raf); truck.remove(); document.removeEventListener('visibilitychange', onHide); main.setData(line(r.coords)); };
+    return () => { cancelAnimationFrame(raf); truck.remove(); document.removeEventListener('visibilitychange', onHide); revealRoute(map, 1); main.setData(line(r.coords)); };
   }, [routes, sel, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const planOk = !!(plan && route && Math.abs(plan.miles - route.miles) <= 2);
