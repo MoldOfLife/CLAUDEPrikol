@@ -1,25 +1,34 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { keyAction, keyHint, KEY_LIST, useEscape, type KeyAction } from './keys';
 import {
   computeEta, formatHHMM, formatInTz, formatTimeInTz, parseHHMM,
   NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type WorkStop,
 } from '@hos/engine';
 import { loadSaved, newId, persistSaved, type SavedEta } from './saved';
 // The map (and its 1 MB library) loads after the panel is already on screen.
+// the import (document readers, rules) loads only when it is first opened
+const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Importer })));
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
 import { cumulative, TRUCK_MPH } from './geo';
-import { DICTS, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
+import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
 import { Icon } from './icons';
-import { RoutePanel } from './RoutePanel';
+import { apptText, isTouch, RouteMore, routeLine, RouteStep, whereOf } from './RoutePanel';
+import { deadlineOf } from './apptTime';
 import { StopsList } from './StopsList';
-import { ResultView, splitZone } from './ResultView';
+import { ResultView, splitZone, verdictOf } from './ResultView';
 import { cityState, short } from './PlaceInput';
 import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
 import { reducedMotion, TruckSide } from './truck';
-import { currentMiles, trip, useTrip } from './trip';
+import { clearRoute, currentMiles, trip, useTrip } from './trip';
+import type { ImportInput } from './Importer';
+import type { LoadInfo } from './trip';
+import type { RouteStop } from './share';
+import { isField, pasteAction } from './import/paste';
 import { useTripEffects } from './tripEffects';
+import { signOut, takeAuthResult, useAccount } from './account';
 
 type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
 type View = 'trip' | 'saved' | 'settings';
@@ -39,7 +48,6 @@ export function App() {
   return (
     <I18nCtx.Provider value={i18n}>
       <Shell lang={lang} setLang={setLang} />
-      <Welcome />
     </I18nCtx.Provider>
   );
 }
@@ -124,6 +132,41 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }, [vals, rm, manual, status, t, routeState]);
 
   const [calcOn, setCalcOn] = useState(false);
+  // steps 1 and 2 shrink to one line after a calculation; a tap opens them again
+  const [folded, setFolded] = useState<{ route: boolean; hours: boolean }>({ route: false, hours: false });
+  // rate confirmation import: a paste / drop / button opens it; nothing changes before "Fill in the route"
+  const [importIn, setImportIn] = useState<ImportInput | null>(null);
+  const openImport = (files?: File[], text?: string) => setImportIn((p) => ({ n: (p?.n ?? 0) + 1, files, text }));
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      // another window is open (save, broker, settings): its fields get the paste as usual
+      if (document.querySelector('.overlay:not(.imp)')) return;
+      const a = pasteAction(e.clipboardData, isField(e.target));
+      if (a.kind === 'none') return;
+      e.preventDefault();
+      if (a.kind === 'files') openImport(a.files); else openImport(undefined, a.text);
+    };
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+    let depth = 0;
+    const onEnter = (e: DragEvent) => { if (hasFiles(e)) { depth++; setDragging(true); } };
+    const onLeave = (e: DragEvent) => { if (hasFiles(e) && --depth <= 0) { depth = 0; setDragging(false); } };
+    const onOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth = 0; setDragging(false);
+      const files = Array.from(e.dataTransfer!.files);
+      if (files.length) openImport(files);
+    };
+    window.addEventListener('paste', onPaste);
+    window.addEventListener('dragenter', onEnter); window.addEventListener('dragleave', onLeave);
+    window.addEventListener('dragover', onOver); window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('paste', onPaste);
+      window.removeEventListener('dragenter', onEnter); window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('dragover', onOver); window.removeEventListener('drop', onDrop);
+    };
+  }, []);
   const [calc, setCalc] = useState<Calc | null>(null);
   const [showErrs, setShowErrs] = useState(false);
   const errs = showErrs || calcOn ? parsed.errs : {};
@@ -160,13 +203,14 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setShowErrs(true);
     if (hasErrs) {
       const first = (['miles', 'drive', 'cycle', 'speed'] as FieldKey[]).find((k) => parsed.errs[k]);
-      if (first === 'miles') setManualOpen(true);
-      if (first === 'speed') (document.querySelector('details.params') as HTMLDetailsElement | null)?.setAttribute('open', '');
+      if (first === 'miles' || first === 'speed') { setManualOpen(true); (document.querySelector('details.params') as HTMLDetailsElement | null)?.setAttribute('open', ''); }
+      if (first === 'drive' || first === 'cycle') setFolded((f) => ({ ...f, hours: false }));
       window.setTimeout(() => document.getElementById(`f-${first}`)?.focus(), 30);
       return;
     }
     setCalcOn(true);
     setCalc(compute());
+    setFolded({ route: !!(start && placed.length) || manual, hours: true });
     if (!wide) setSnap('half');
     // the answer comes into view (and the screen reader reads it from the live region)
     // (only the panel's own list scrolls: scrollIntoView would also shift the whole fixed layout)
@@ -197,10 +241,19 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [broker, setBroker] = useState(false);
   const toast = useTrip((s) => s.toast);
   const [toastOpen, setToastOpen] = useState(false);
-  const say = (text: string, openSaved = false) => {
-    trip.set({ toast: text }); setToastOpen(openSaved);
-    window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), 3500);
+  const [toastUndo, setToastUndo] = useState(false);
+  const say = (text: string, openSaved = false, undo = false) => {
+    trip.set({ toast: text }); setToastOpen(openSaved); setToastUndo(undo);
+    // a message with Undo stays longer, so there is time to press it
+    window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), undo ? 9000 : 3500);
   };
+
+  // back from Google sign-in: say how it went, once
+  useEffect(() => {
+    const r = takeAuthResult();
+    if (r) say(r === 'ok' ? t.authOk : r === 'denied' ? t.authDenied : t.authError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function onSave() {
     if (!calc) { setSaveFx('shake'); window.setTimeout(() => setSaveFx(''), 450); say(t.calcFirst); return; }
@@ -253,13 +306,46 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (!wide && snap !== 'full') { setSnap('full'); window.setTimeout(() => el.scrollIntoView({ block: 'center' }), 300); }
   };
 
-  // Escape: back from Saved / Settings
+  // ---- keyboard: one handler (see keys.ts) ----
+  const [keysOpen, setKeysOpen] = useState(false);
+  const keyRef = useRef<(a: KeyAction) => void>(() => {});
+  keyRef.current = (a: KeyAction) => {
+    const etaFirst = () => { say(t.needEta); };
+    switch (a) {
+      case 'focusAddress': {
+        if (view !== 'trip') setView('trip');
+        setFolded((f) => ({ ...f, route: false }));
+        window.setTimeout(() => {
+          const inputs = [...document.querySelectorAll<HTMLInputElement>('.panel .placeInput input')];
+          (inputs.find((i) => !i.value.trim()) ?? inputs[0])?.focus();
+        }, 0);
+        break;
+      }
+      case 'newTrip': newTrip(); break;
+      case 'calculate': if (view === 'trip') calculate(); break;
+      case 'copy': if (calc) copyEta(); else etaFirst(); break;
+      case 'save': onSave(); break;
+      case 'broker': if (calc) setBroker(true); else etaFirst(); break;
+      case 'stops': if (route) trip.set((s) => ({ showStops: !s.showStops })); else say(t.needRoute); break;
+      case 'map': trip.set((s) => ({ layerFlip: s.layerFlip + 1 })); break;
+      case 'fit': if (route) trip.set((s) => ({ fit: s.fit + 1 })); else say(t.needRoute); break;
+      case 'help': setKeysOpen(true); break;
+    }
+  };
   useEffect(() => {
-    if (view === 'trip') return;
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.overlay')) setView('trip'); };
+    const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const a = keyAction(e, { inField: isField(e.target), dialogOpen: !!document.querySelector('.overlay') });
+      if (!a) return;
+      e.preventDefault();
+      keyRef.current(a);
+    };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [view]);
+  }, []);
+
+  // Escape: back from Saved / Settings (windows above them close first)
+  useEscape(() => setView('trip'), view !== 'trip');
 
   const showStops = useTrip((s) => s.showStops);
   const field = (k: FieldKey, label: string, ph: string, opts?: { hint?: string; num?: boolean }) => (
@@ -272,30 +358,61 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     </label>
   );
 
-  const milesSlot = (
-    <div className="milesRow">
-      {rm && !manual && !manualOpen
-        ? <button className="textBtn quiet" onClick={() => setManualOpen(true)}><Icon name="plus" />{t.milesManual}</button>
-        : (rm || manualOpen || manual || errs.miles)
-          ? field('miles', t.milesLeft, rm ? String(Math.round(rm.miles)) : '0', { hint: rm ? ` · ${t.milesFromRoute}: ${Math.round(rm.miles)}` : ' mi', num: true })
-          : <button className="textBtn quiet" onClick={() => setManualOpen(true)}><Icon name="plus" />{t.milesManual}</button>}
-    </div>
-  );
-
   const speedShown = vals.speed.trim() || SPEED_PROFILES[mode];
   const eta = calc ? formatInTz(calc.r.etaMs, tz.iana, locale) : null;
-  const verdictBad = calc ? calc.r.segments.some((x, i) => (x.type === 'reset' || x.type === 'restart') && !(calc.resting && i === 0)) : false;
+  const load = useTrip((s) => s.load);
+  const lastStop = placed[placed.length - 1];
+  const lastWhere = whereOf(lastStop?.place ?? null);
+  const lastDeadline = lastStop?.kind === 'delivery' ? deadlineOf(lastStop.info?.appt, lastWhere) : null;
+  const deadline = lastDeadline !== null && lastStop?.info?.appt
+    ? { ms: lastDeadline, label: t.deadline(t.kindDelivery, apptText(lastStop.info.appt, lastWhere, locale, t)) } : null;
+  const verdict = calc ? verdictOf(calc.r, calc.resting, deadline?.ms ?? null) : null;
+  const verdictBad = !!verdict?.bad;
+  const verdictWords = verdict
+    ? (verdict.lateMin !== null ? (verdict.lateMin > 0 ? t.lateBy(fmtDuration(verdict.lateMin, t)) : t.onTime)
+      : verdict.later.length ? t.needRest(verdict.restart ? '34 h' : '10 h') : verdict.finishing ? t.finishingRestShort : t.hoursEnough)
+    : '';
+  function copyEta() {
+    if (!calc) { say(t.needEta); return; }
+    const text = `${load?.number ? `Load ${load.number}: ` : ''}ETA ${formatInTz(calc.r.etaMs, tz.iana, 'en-US')}`;
+    void navigator.clipboard?.writeText(text).then(() => say(t.etaCopied), () => say(t.copyFailed));
+  }
+  const undoRef = useRef<(() => void) | null>(null);
+  function fillFromImport({ stops, load: info }: { stops: RouteStop[]; load: LoadInfo }) {
+    const before = trip.get();
+    const prev = { stops: before.stops, load: before.load };
+    // the truck location stays; old stops and load details are replaced (Undo puts them back)
+    trip.set({ stops, load: info, plan: null, hi: null });
+    undoRef.current = () => trip.set(prev);
+    setImportIn(null);
+    setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
+    say(t.filled, false, true);
+  }
+  function newTrip() {
+    undoRef.current = clearRoute();
+    setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
+    say(t.tripCleared, false, true);
+  }
+  const routeReady = !!(start && placed.length) || manual;
+  const showHours = routeReady || calcOn || vals.drive.trim() !== '' || status !== 'drive';
+  // a route that is no longer complete opens its step again
+  useEffect(() => { if (!routeReady && folded.route) setFolded((f) => ({ ...f, route: false })); }, [routeReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  const activeStep = !routeReady ? 1 : !calc ? 2 : 3;
+  const hoursLine = status === 'drive'
+    ? `${t.stDrive} · Drive ${vals.drive.trim() || '0:00'} · Cycle ${vals.cycle.trim() || '70:00'}`
+    : `${status === 'sleeper' ? t.stSleeper : t.stOff} · ${fmtDuration(restMin, t)} · Cycle ${vals.cycle.trim() || '70:00'}`;
+  const routeSummary = useTrip(routeLine);
   const milesShown = manual ? vals.miles : rm ? String(Math.round(rm.miles)) : '';
 
   // the Calculate button: in the panel on desktop, pinned to the bottom of the screen on phones
   const footer = view === 'trip' && (
           <footer className="pfoot">
-            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={t.saveAria}>
+            <button className={`saveBtn ${calc ? 'ready' : ''} ${saveFx}`} onClick={onSave} aria-label={t.saveAria} title={keyHint(t.saveAria, 'S', isTouch())}>
               <img src="/fab.jpg" alt="" draggable={false} />
               <span className="saveBadge">{saveFx === 'saved' ? <Icon name="check" /> : <Icon name="save" />}</span>
             </button>
             {saveFx === 'saved' && <span className="saveFx" aria-hidden="true"><TruckSide /></span>}
-            <button className="primary calcBtn" onClick={calculate}>{t.calculate}</button>
+            <button className="primary calcBtn" onClick={calculate} title={keyHint(t.calculate, isMac() ? '⌘ Enter' : 'Ctrl+Enter', isTouch())}>{t.calculate}</button>
           </footer>
   );
 
@@ -315,7 +432,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <div className="peek">
               {eta ? <b className="num">{splitZone(eta)[0]} <small>{splitZone(eta)[1]}</small></b> : <b className="muted">ETA —</b>}
               {milesShown && <span className="num">{milesShown} mi</span>}
-              {calc && <span className={`pill ${verdictBad ? 'bad' : 'good'}`}><Icon name={verdictBad ? 'bed' : 'check'} />{verdictBad ? (calc.r.needsRestart ? t.statusRestart : t.statusReset) : t.statusOk}</span>}
+              {calc && <span className={`pill ${verdictBad ? 'bad' : 'good'}`}><Icon name={verdictBad ? 'bed' : 'check'} />{verdictWords}</span>}
             </div>
           </div>
         )}
@@ -337,57 +454,70 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <div className="pbody">
           {view === 'trip' && (
             <>
-              <RoutePanel milesSlot={milesSlot} onField={onField} />
+              <Step n={1} title={t.step1} summary={routeSummary} folded={folded.route} active={activeStep === 1}
+                onOpen={() => setFolded((f) => ({ ...f, route: false }))}>
+                <RouteStep onField={onField} onImport={() => openImport()} onClear={newTrip} />
+              </Step>
 
-              <section className="sect" aria-labelledby="h-driver">
-                <div className="sectHead"><h2 id="h-driver">{t.driverTitle}</h2></div>
-                <StatusPicker value={status} onChange={setStatus} />
-                {status === 'drive' ? (
-                  <div className="row2">
-                    {field('drive', t.driveLeft, '0:00', { hint: t.driveEmptyHint })}
-                    {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleEmptyHint })}
-                  </div>
-                ) : (
-                  <>
-                    <RestPicker kind={status} minutes={restMin} onChange={setRestMin} cycleOut={parsed.cycle === 0} tz={tz.iana} now={now} />
-                    {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleEmptyHint })}
-                  </>
-                )}
-                <div className="hint">{status === 'drive' ? t.driveHint : t.restHint}</div>
-              </section>
+              {showHours && (
+                <Step n={2} title={t.step2} summary={hoursLine} folded={folded.hours} active={activeStep === 2}
+                  onOpen={() => setFolded((f) => ({ ...f, hours: false }))}>
+                  <StatusPicker value={status} onChange={setStatus} />
+                  {status === 'drive' ? (
+                    <div className="row2">
+                      {field('drive', t.driveLeft, '0:00', { hint: t.driveExplain })}
+                      {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleExplain })}
+                    </div>
+                  ) : (
+                    <>
+                      <RestPicker kind={status} minutes={restMin} onChange={setRestMin} cycleOut={parsed.cycle === 0} tz={tz.iana} now={now} />
+                      {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleExplain })}
+                    </>
+                  )}
+                </Step>
+              )}
 
-              <details className="sect params">
-                <summary>
-                  <span className="sumTitle">{t.moreSettings}</span>
-                  <span className="sumVal num">{mode === 'hurry' ? 'Hurry' : 'Normal'} · {speedShown} mph · {rush ? t.rushOn : t.rushOff}</span>
-                  <Icon name="chevronDown" className="chev" />
-                </summary>
-                <div className="segmented" role="radiogroup" aria-label={t.moreSettings}>
-                  {(['hurry', 'normal'] as Mode[]).map((m) => (
-                    <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
-                      {m === 'hurry' ? 'Hurry' : 'Normal'} · <span className="num">{SPEED_PROFILES[m]} mph</span>
-                    </button>
-                  ))}
-                </div>
-                {field('speed', t.avgSpeed, String(SPEED_PROFILES[mode]), { hint: t.avgSpeedHint(SPEED_PROFILES[mode]), num: true })}
-                <button className={`switchRow ${rush ? 'on' : ''}`} onClick={() => setRush(!rush)} role="switch" aria-checked={rush}>
-                  <Icon name="traffic" />
-                  <span className="swText"><b>{t.rushToggle}</b><small>{t.rushHint}</small></span>
-                  <span className="sw" aria-hidden="true"><i /></span>
-                </button>
-                {mode === 'normal' && (
-                  <div className="row2">
-                    <label className="field"><span className="lbl">{t.stopEvery}<em>{t.stopEveryHint}</em></span>
-                      <input inputMode="decimal" value={stopEvery} onChange={(e) => setStopEvery(e.target.value)} /></label>
-                    <label className="field"><span className="lbl">{t.stopLen}<em>{t.min}</em></span>
-                      <input inputMode="numeric" value={stopMin} onChange={(e) => setStopMin(e.target.value)} /></label>
+              {(routeReady || calcOn || manualOpen) && (
+                <details className="sect params">
+                  <summary>
+                    <span className="sumTitle">{t.more}</span>
+                    <span className="sumVal">{t.moreHint}</span>
+                    <Icon name="chevronDown" className="chev" />
+                  </summary>
+                  <h3>{t.moreSettings}</h3>
+                  <div className="segmented" role="radiogroup" aria-label={t.moreSettings}>
+                    {(['hurry', 'normal'] as Mode[]).map((m) => (
+                      <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
+                        {m === 'hurry' ? 'Hurry' : 'Normal'} · <span className="num">{SPEED_PROFILES[m]} mph</span>
+                      </button>
+                    ))}
                   </div>
-                )}
-              </details>
+                  {field('speed', t.avgSpeed, String(SPEED_PROFILES[mode]), { hint: t.avgSpeedHint(SPEED_PROFILES[mode]), num: true })}
+                  <button className={`switchRow ${rush ? 'on' : ''}`} onClick={() => setRush(!rush)} role="switch" aria-checked={rush}>
+                    <Icon name="traffic" />
+                    <span className="swText"><b>{t.rushToggle}</b><small>{t.rushHint}</small></span>
+                    <span className="sw" aria-hidden="true"><i /></span>
+                  </button>
+                  {mode === 'normal' && (
+                    <div className="row2">
+                      <label className="field"><span className="lbl">{t.stopEvery}<em>{t.stopEveryHint}</em></span>
+                        <input inputMode="decimal" value={stopEvery} onChange={(e) => setStopEvery(e.target.value)} /></label>
+                      <label className="field"><span className="lbl">{t.stopLen}<em>{t.min}</em></span>
+                        <input inputMode="numeric" value={stopMin} onChange={(e) => setStopMin(e.target.value)} /></label>
+                    </div>
+                  )}
+                  {field('miles', t.milesLeft, rm ? String(Math.round(rm.miles)) : '0', { hint: rm ? ` · ${t.milesFromRoute}: ${Math.round(rm.miles)}` : ' mi', num: true })}
+                  <RouteMore />
+                  <button className="textBtn" onClick={() => setView('settings')}><Icon name="truck" />{t.truckSize}</button>
+                </details>
+              )}
 
               <div aria-live="assertive">{(showErrs || calcOn) && hasErrs && <div className="formErr" role="alert"><Icon name="warn" />{t.fixFields}</div>}</div>
               {calc && !hasErrs && (
-                <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} />
+                <section className={`step ${activeStep === 3 ? 'active' : ''}`} aria-label={t.step3}>
+                  <div className="stepHead"><span className="stepNum">3</span><h2>{t.step3}</h2></div>
+                  <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} deadline={deadline} />
+                </section>
               )}
               {showStops && route && <StopsList />}
             </>
@@ -398,7 +528,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               onCopy={(text) => { void navigator.clipboard?.writeText(text).then(() => say(t.copied), () => say(t.copyFailed)); }} />
           )}
           {view === 'settings' && (
-            <SettingsView lang={lang} setLang={setLang} tzId={tz.id} setTz={(id) => { setTzId(id); ls.set('tz', id); }} onBack={() => setView('trip')} />
+            <SettingsView lang={lang} setLang={setLang} tzId={tz.id} setTz={(id) => { setTzId(id); ls.set('tz', id); }} onBack={() => setView('trip')} onKeys={() => setKeysOpen(true)} />
           )}
         </div>
 
@@ -414,8 +544,15 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         {!online && <div className="offline" role="status"><Icon name="offline" />{t.offlineBanner}</div>}
       </main>
 
+      {keysOpen && <KeysHelp onClose={() => setKeysOpen(false)} />}
+      {importIn && (
+        <Suspense fallback={null}>
+          <Importer input={importIn} hasRoute={placed.length > 0} onFill={fillFromImport} onClose={() => setImportIn(null)} />
+        </Suspense>
+      )}
+      {dragging && !importIn && <div className="dropZone" aria-hidden="true"><span>{t.importDrop}</span></div>}
       {saveSheet && calc && (
-        <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
+        <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} initial={load?.number ?? ''} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
       )}
       {broker && calc && (
         <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} from={start ? cityState(start) : ''} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
@@ -426,6 +563,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           <div className="toast" role="status">
             <span>{toast}</span>
             {toastOpen && <button onClick={() => { setView('saved'); trip.set({ toast: null }); if (!wide) setSnap('full'); }}>{t.open}</button>}
+            {toastUndo && <button onClick={() => { undoRef.current?.(); undoRef.current = null; trip.set({ toast: null }); }}>{t.undo}</button>}
           </div>
         )}
       </div>
@@ -498,32 +636,25 @@ function useSheetDrag(ref: React.RefObject<HTMLElement>, snap: Snap, setSnap: (s
 }
 const justDragged = { current: false };
 
-/** Note on entry: shown once per browser session. The text is the owner's; only the look changed. */
-const NOPE_URL = 'https://cs7.pikabu.ru/post_img/big/2018/02/23/1/15193380341100179320.jpg';
-
-function Welcome() {
-  const [open, setOpen] = useState(() => { try { return sessionStorage.getItem('welcomed') !== '1'; } catch { return true; } });
-  const [leaving, setLeaving] = useState(false);
-  if (!open) return null;
-  const close = () => {
-    try { sessionStorage.setItem('welcomed', '1'); } catch { /* ignore */ }
-    setLeaving(true);
-    window.setTimeout(() => setOpen(false), 250);
-  };
+/** One of the three steps: full while being filled, one tappable line once done. */
+function Step({ n, title, summary, folded, active, onOpen, children }: {
+  n: number; title: string; summary: string; folded: boolean; active: boolean; onOpen: () => void; children: React.ReactNode;
+}) {
+  const { t } = useI18n();
+  if (folded) {
+    return (
+      <button className="stepLine" onClick={onOpen} aria-expanded={false} aria-label={`${title}: ${summary}. ${t.edit}`}>
+        <span className="stepNum done"><Icon name="check" /></span>
+        <span className="stepText"><span className="stepTitle">{title}</span><span className="stepSum num">{summary}</span></span>
+        <Icon name="chevronDown" className="chev" />
+      </button>
+    );
+  }
   return (
-    <div className={`welcome ${leaving ? 'out' : ''}`}>
-      <div className="welcomeCard" role="dialog" aria-modal="true" aria-labelledby="welcome-text">
-        <img src="/icon-192.png" alt="" className="welcomeIcon" width="72" height="72" />
-        <div className="welcomeText" id="welcome-text">
-          Ребята, особо не делитесь этим сайтом.<br />
-          Эта хуйня сделана афтер аурсом для афтер аурсов.
-        </div>
-        <div className="welcomeBtns">
-          <button className="primary big" onClick={close} autoFocus>Договор<Icon name="check" /></button>
-          <button className="secondary big" onClick={() => window.location.assign(NOPE_URL)}>Не, не хочу чото</button>
-        </div>
-      </div>
-    </div>
+    <section className={`step ${active ? 'active' : ''}`} aria-labelledby={`h-step${n}`}>
+      <div className="stepHead"><span className="stepNum">{n}</span><h2 id={`h-step${n}`}>{title}</h2></div>
+      {children}
+    </section>
   );
 }
 
@@ -535,18 +666,13 @@ export function useReturnFocus() {
   }, []);
 }
 
-function SaveSheet(p: { etaLabel: string; recent: string[]; onSave: (order: string) => void; onClose: () => void }) {
+function SaveSheet(p: { etaLabel: string; recent: string[]; initial: string; onSave: (order: string) => void; onClose: () => void }) {
   const { t } = useI18n();
   useReturnFocus();
-  const [order, setOrder] = useState('');
+  const [order, setOrder] = useState(p.initial);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
-  const close = p.onClose;
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [close]);
+  useEscape(p.onClose);
   const ok = order.trim().length > 0;
   return (
     <div className="overlay" onClick={p.onClose}>
@@ -633,7 +759,7 @@ function DeleteBtn({ onConfirm }: { onConfirm: () => void }) {
   return <button className={`secondary ${armed ? 'danger' : ''}`} onClick={() => (armed ? onConfirm() : setArmed(true))}><Icon name="trash" />{armed ? t.delSure : t.del}</button>;
 }
 
-function SettingsView({ lang, setLang, tzId, setTz, onBack }: { lang: Lang; setLang: (l: Lang) => void; tzId: string; setTz: (id: string) => void; onBack: () => void }) {
+function SettingsView({ lang, setLang, tzId, setTz, onBack, onKeys }: { lang: Lang; setLang: (l: Lang) => void; tzId: string; setTz: (id: string) => void; onBack: () => void; onKeys: () => void }) {
   const { t } = useI18n();
   const truck = useTrip((s) => s.truck);
   const setTruck = (p: Partial<TruckSpec>) => trip.set((s) => ({ truck: { ...s.truck, ...p } }));
@@ -677,6 +803,65 @@ function SettingsView({ lang, setLang, tzId, setTz, onBack }: { lang: Lang; setL
       <div className="hint"><Icon name="info" />{t.truckNote}</div>
       <button className="textBtn" onClick={() => trip.set({ truck: DEFAULT_TRUCK })}><Icon name="retry" />{t.resetTruck}</button>
       <div className="muted small">{t.pureDriving(TRUCK_MPH)}</div>
+      {!isTouch() && <button className="textBtn" onClick={onKeys}><Icon name="info" />{t.showKeys}</button>}
+      <AccountBlock />
     </section>
+  );
+}
+
+/** Google sign-in for AI features. Hidden when the server has no sign-in set up. */
+function AccountBlock() {
+  const { t } = useI18n();
+  const [acc, reload] = useAccount();
+  if (!acc?.configured) return null;
+  return (
+    <>
+      <h3>{t.account}</h3>
+      {acc.email ? (
+        <div className="accountRow">
+          <span className="muted small">{t.signedAs}</span> <b className="accEmail">{acc.email}</b>
+          <button className="textBtn" onClick={() => { void signOut().then(() => { reload(); window.location.assign('/'); }); }}>{t.signOut}</button>
+        </div>
+      ) : (
+        <>
+          <a className="linkBtnBox" href="/api/auth/login">{t.signIn}</a>
+          <div className="muted small">{t.signInWhy}</div>
+        </>
+      )}
+    </>
+  );
+}
+
+const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** The shortcut list (also opened from Settings). */
+function KeysHelp({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
+  useEscape(onClose);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  const label: Record<string, string> = {
+    paste: t.keyPaste, focusAddress: t.keySlash, newTrip: t.keyNew, calculate: t.keyCalc, copy: t.keyCopy, save: t.keySave,
+    broker: t.keyBroker, stops: t.keyStops, map: t.keyMap, fit: t.keyFit, help: t.keyHelp, esc: t.keyEsc,
+  };
+  const mac = isMac();
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="dialog keysDlg" role="dialog" aria-modal="true" aria-labelledby="keys-title" onClick={(e) => e.stopPropagation()}>
+        <div className="impHead">
+          <h2 id="keys-title">{t.keysTitle}</h2>
+          <button ref={ref} className="iconBtn" onClick={onClose} aria-label={t.close} title={t.close}>×</button>
+        </div>
+        <dl className="keysList">
+          {KEY_LIST.map((k) => (
+            <div key={k.action}>
+              <dt>{k.keys.map((x) => <kbd key={x}>{x === 'Ctrl/⌘' ? (mac ? '⌘' : 'Ctrl') : x}</kbd>)}</dt>
+              <dd>{label[k.action]}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="hint">{t.keysWork}</p>
+      </div>
+    </div>
   );
 }

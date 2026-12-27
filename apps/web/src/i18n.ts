@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { enX, roX, ruX } from './i18nExtra';
+import { enS, roS, ruS } from './i18nSimple';
 
 export type Lang = 'en' | 'ru' | 'ro';
 export const LANGS: { id: Lang; label: string }[] = [
@@ -185,7 +186,7 @@ const ruBase: DictBase = {
   statusTitle: 'Статус водителя сейчас',
   stSleeper: 'Слипер', stOff: 'Off Duty', stDrive: 'Едет',
   inSleeper: 'Уже в слипере', inOff: 'Уже в Off Duty',
-  driveLeft: 'Осталось Drive', cycleLeft: 'Осталось Cycle', cycleEmptyHint: ' пусто = 70:00',
+  driveLeft: 'Drive', cycleLeft: 'Cycle', cycleEmptyHint: ' пусто = 70:00',
   restLeft: (left, at) => `Ресет 10ч закончится через ${left} · ${at}`,
   restartLeft: (left, at) => `Рестарт 34ч закончится через ${left} · ${at}`,
   restReady: 'Ресет пройден: может ехать, полные 11 / 14',
@@ -492,10 +493,10 @@ const roBase: DictBase = {
   traffic: 'Trafic',
 };
 
-const en = { ...enBase, ...enX };
+const en = { ...enBase, ...enX, ...enS };
 type Dict = typeof en;
-const ru: Dict = { ...ruBase, ...ruX };
-const ro: Dict = { ...roBase, ...roX };
+const ru: Dict = { ...ruBase, ...ruX, ...ruS };
+const ro: Dict = { ...roBase, ...roX, ...roS };
 export const DICTS: Record<Lang, Dict> = { en, ru, ro };
 
 export interface I18n { lang: Lang; t: Dict; locale: string }

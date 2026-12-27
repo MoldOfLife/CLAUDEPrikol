@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEscape } from './keys';
 import { createPortal } from 'react-dom';
 import { formatInTz, TIMEZONES } from '@hos/engine';
 import { useI18n } from './i18n';
@@ -52,11 +53,7 @@ export function BrokerSheet({ etaMs, tzId, from, to, onClose, onCopied }: {
   const [edited, setEdited] = useState(false);
   useEffect(() => { if (!edited) setText(auto); }, [auto, edited]);
 
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [onClose]);
+  useEscape(onClose);
 
   const subject = `${kind === 'late' ? 'Late update' : 'ETA update'}${dest ? ` – ${dest}` : ''}`;
   const enc = encodeURIComponent;

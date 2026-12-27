@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { keyHint, useEscape } from './keys';
+const touchScreen = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 import * as maplibregl from 'maplibre-gl';
 import { LngLatBounds, Marker, Popup, type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -12,7 +14,7 @@ import { matchesFilter } from './alongRoute';
 import { HUB_CITIES, SMALL_STATES, STATE_LABELS } from './states';
 import { html, trusted, type SafeHtml } from './safe';
 import { meters } from './precise';
-import { addSatellite, applyMapMode, LABELS_FROM, tweakStyle } from './mapStyle';
+import { addSatellite, applyMapMode, LABELS_FROM, SCHEME_MAX_ZOOM, tweakStyle } from './mapStyle';
 import { hasWebGL, type MapLayer } from './satellite';
 import { MAP_MARKERS, validMarkers } from './mapMarkers';
 import { Icon, iconSvg } from './icons';
@@ -28,17 +30,17 @@ const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla /
 type LL = [number, number]; // [lat, lon], like the rest of the app
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
-/** If the vector map cannot load: a plain raster street map, darkened. */
+/** If the vector map cannot load: a plain raster street map. */
 const FALLBACK_STYLE: StyleSpecification = {
   version: 8,
   glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
   sources: { base: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: 'Map &copy; Esri' } },
   layers: [
-    { id: 'bg', type: 'background', paint: { 'background-color': '#0f1012' } },
-    { id: 'base', type: 'raster', source: 'base', paint: { 'raster-brightness-max': 0.45, 'raster-saturation': -0.6 } },
+    { id: 'bg', type: 'background', paint: { 'background-color': '#F5F5F3' } },
+    { id: 'base', type: 'raster', source: 'base' },
   ],
 };
-const ROUTE = { main: '#3B82F6', casing: '#0B2A5B', alt: '#5B6474', altHover: '#8A94A6' };
+const ROUTE = { main: '#1A73E8', casing: '#0B3E8F', alt: '#A9C4EE', altHover: '#7EA5E4' };
 
 let workerSet = false;
 function setupWorker() {
@@ -123,6 +125,8 @@ export function MapView() {
   const [ready, setReady] = useState(0); // bumps every time the style (re)loads
   const styleOk = useRef(false);
   const [layer, setLayer] = useState<MapLayer>(() => { try { return localStorage.getItem('map.layer') === '"satellite"' ? 'satellite' : 'scheme'; } catch { return 'scheme'; } });
+  const layerFlip = useTrip((s) => s.layerFlip);
+  useEffect(() => { if (layerFlip) setLayer((l) => (l === 'satellite' ? 'scheme' : 'satellite')); }, [layerFlip]);
   const [mapFail, setMapFail] = useState<string | null>(null);
   const lastFit = useRef('');
   const focusAt = useRef(0);
@@ -163,7 +167,7 @@ export function MapView() {
         style: STYLE_URL, transformStyle: tweakStyle,
         bounds: LOWER48, fitBoundsOptions: { padding: 30 },
         // minZoom low enough that a coast-to-coast route fits on a 360 px phone
-        maxBounds: US_MAX, minZoom: 1.8, maxZoom: 18.5, maxPitch: 0,
+        maxBounds: US_MAX, minZoom: 1.8, maxZoom: SCHEME_MAX_ZOOM, maxPitch: 0,
         attributionControl: false, renderWorldCopies: false, fadeDuration: 0, maxTileCacheSize: 400,
       });
     } catch {
@@ -184,6 +188,7 @@ export function MapView() {
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: ATTR }), 'bottom-right');
     map.once('load', () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
     mapRef.current = map;
+    if (import.meta.env.DEV) (window as unknown as { __map?: MLMap }).__map = map; // dev server only: lets checks move the map
 
     styleOk.current = false;
     map.on('style.load', () => { styleOk.current = true; setReady((n) => n + 1); });
@@ -278,15 +283,15 @@ export function MapView() {
     addSatellite(map, layer);
     if (map.getSource('route-main')) return;
     map.addSource('route-alts', { type: 'geojson', data: EMPTY });
-    map.addSource('route-main', { type: 'geojson', data: EMPTY, tolerance: 0.2 }); // little simplification: the line stays on the road
+    map.addSource('route-main', { type: 'geojson', data: EMPTY, tolerance: 0.2, maxzoom: 20 }); // sub-pixel simplification only, full detail to zoom 20: the line stays on the road
     const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
-    map.addLayer({ id: 'alt-casing', type: 'line', source: 'route-alts', layout: round, paint: { 'line-color': '#000', 'line-width': 9, 'line-opacity': 0.5 } });
+    map.addLayer({ id: 'alt-casing', type: 'line', source: 'route-alts', layout: round, paint: { 'line-color': '#5F86C4', 'line-width': 9, 'line-opacity': 0.6 } });
     map.addLayer({ id: 'alt-line', type: 'line', source: 'route-alts', layout: round, paint: { 'line-color': ['case', ['boolean', ['feature-state', 'hover'], false], ROUTE.altHover, ROUTE.alt], 'line-width': 6 } });
     map.addLayer({ id: 'main-casing', type: 'line', source: 'route-main', layout: round, paint: { 'line-color': ROUTE.casing, 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 8, 10, 13, 16, 18] } });
     map.addLayer({ id: 'main-line', type: 'line', source: 'route-main', layout: round, paint: { 'line-color': ROUTE.main, 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 4.5, 10, 8, 16, 12] } });
-    map.addSource('places-acc', { type: 'geojson', data: EMPTY });
-    map.addLayer({ id: 'bld-fill', type: 'fill', source: 'places-acc', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#F4F4F5', 'fill-opacity': 0.14 } });
-    map.addLayer({ id: 'bld-line', type: 'line', source: 'places-acc', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': '#F4F4F5', 'line-width': 2 } });
+    map.addSource('places-acc', { type: 'geojson', data: EMPTY, maxzoom: 20 });
+    map.addLayer({ id: 'bld-fill', type: 'fill', source: 'places-acc', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#1A73E8', 'fill-opacity': 0.14 } });
+    map.addLayer({ id: 'bld-line', type: 'line', source: 'places-acc', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': '#1A73E8', 'line-width': 2 } });
     map.addLayer({ id: 'last-meters', type: 'line', source: 'places-acc', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round' }, paint: { 'line-color': ROUTE.main, 'line-width': 3, 'line-dasharray': [1, 1.6] } });
     map.addSource('rush', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'rush-line', type: 'line', source: 'rush', layout: round, paint: { 'line-color': '#EF4444', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 2, 10, 4], 'line-dasharray': [1.2, 1.2], 'line-offset': ['interpolate', ['linear'], ['zoom'], 3, 4, 10, 8] } });
@@ -309,14 +314,14 @@ export function MapView() {
         'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 10, 5, 12, 6, 13],
         'text-letter-spacing': 0.14, 'text-allow-overlap': true, 'text-ignore-placement': true,
       },
-      paint: { 'text-color': 'rgba(161,161,170,.7)', 'text-halo-color': 'rgba(10,10,11,.8)', 'text-halo-width': 1.2, 'text-opacity': fade },
+      paint: { 'text-color': 'rgba(95,99,104,.75)', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.4, 'text-opacity': fade },
     }, 'alt-casing');
     map.addSource('hubs', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: HUB_CITIES.map(([name, lat, lon, rank], i) => ({ type: 'Feature', properties: { name, rank, i }, geometry: { type: 'Point', coordinates: [lon, lat] } })) },
     });
     const hubFilter: maplibregl.FilterSpecification = ['any', ['<=', ['get', 'rank'], 1], ['>=', ['zoom'], ['+', 3.4, ['*', ['get', 'rank'], 0.6]]]];
-    map.addLayer({ id: 'hub-dots', type: 'circle', source: 'hubs', maxzoom: LABELS_FROM + 0.2, filter: hubFilter, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 2.2, 6, 3.4], 'circle-color': '#D4D4D8', 'circle-stroke-color': '#0A0A0B', 'circle-stroke-width': 1.2, 'circle-opacity': fade, 'circle-stroke-opacity': fade } }, 'alt-casing');
+    map.addLayer({ id: 'hub-dots', type: 'circle', source: 'hubs', maxzoom: LABELS_FROM + 0.2, filter: hubFilter, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 2.2, 6, 3.4], 'circle-color': '#5F6368', 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 1.2, 'circle-opacity': fade, 'circle-stroke-opacity': fade } }, 'alt-casing');
     map.addLayer({
       id: 'hubs', type: 'symbol', source: 'hubs', maxzoom: LABELS_FROM + 0.2, filter: hubFilter,
       layout: {
@@ -324,7 +329,7 @@ export function MapView() {
         'text-size': ['interpolate', ['linear'], ['zoom'], 3, ['-', 12, ['get', 'rank']], 6, ['-', 14.5, ['*', ['get', 'rank'], 0.6]]],
         'symbol-sort-key': ['get', 'i'], 'text-variable-anchor': ['right', 'left', 'top', 'bottom'], 'text-radial-offset': 0.6, 'text-padding': 2,
       },
-      paint: { 'text-color': '#E4E4E7', 'text-halo-color': 'rgba(10,10,11,.95)', 'text-halo-width': 1.6, 'text-opacity': fade },
+      paint: { 'text-color': '#3C4043', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.6, 'text-opacity': fade },
     });
     setReady((n) => n + 1); // everything below draws into the fresh sources
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -543,7 +548,7 @@ export function MapView() {
       {!mapFail && (
         <div className="mapTools">
           <button className="mapBtn labelled" onClick={() => setLayer(layer === 'satellite' ? 'scheme' : 'satellite')}
-            title={layer === 'satellite' ? t.layerScheme : t.layerSatellite} aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}>
+            title={keyHint(layer === 'satellite' ? t.layerScheme : t.layerSatellite, 'M', touchScreen())} aria-label={layer === 'satellite' ? t.layerScheme : t.layerSatellite}>
             <Icon name={layer === 'satellite' ? 'map' : 'satellite'} /><span>{layer === 'satellite' ? t.layerSchemeShort : t.layerSatShort}</span>
           </button>
           <button className="mapBtn" onClick={() => trip.set((s) => ({ fit: s.fit + 1 }))} title={t.fitTitle} aria-label={t.fitTitle}><Icon name="fit" /></button>
@@ -615,11 +620,7 @@ function Playback({ map, route, pad }: { map: MLMap | null; route: Route; pad: (
     return () => { cancelAnimationFrame(raf); truck.remove(); document.removeEventListener('visibilitychange', onHide); };
   }, [map, route, plan, tz, locale, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, []);
+  useEscape(close);
 
   return (
     <div className="playBar" role="group" aria-label={t.playTrip}>

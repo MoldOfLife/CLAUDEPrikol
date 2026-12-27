@@ -27,8 +27,11 @@ export function cityState(p: Place): string {
  * Address / city / coordinates input with live suggestions.
  * Arrow keys move, Enter picks, Escape closes. The list is a proper listbox for screen readers.
  */
-export function PlaceInput({ value, placeholder, label, onPick, onFocusField, onPreview }: {
+export function PlaceInput({ value, placeholder, label, onPick, onFocusField, onPreview, draft, inputId }: {
   value: Place | null; placeholder: string; label: string; onPick: (p: Place | null) => void; onFocusField?: (el: HTMLElement) => void;
+  /** an address from a document: searched like typed text + Enter, so the same strict check picks it or the user chooses */
+  draft?: { text: string; n: number } | null;
+  inputId?: string;
   /** the one confirmed answer at the top of the list while the user is still choosing (to get its route ready) */
   onPreview?: (p: Place | null) => void;
 }) {
@@ -43,8 +46,18 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
   const typed = useRef(false);
   const coord = useMemo(() => parseCoords(text), [text]);
   const enterPending = useRef(false);
+  // an address filled from a document: its list opens only when the user comes to this box (several boxes fill at once)
+  const fromDraft = useRef(false);
+  const [needPick, setNeedPick] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const openList = () => { if (!fromDraft.current || document.activeElement === inputRef.current) setOpen(true); };
   const full = (p: Place) => (p.exact ? `${p.label}, ${p.sub}` : p.label + (p.sub ? `, ${p.sub.split(',')[0]}` : ''));
   useEffect(() => { setText(value ? full(value) : ''); }, [value]);
+  useEffect(() => {
+    if (!draft?.text || value) return;
+    typed.current = true; enterPending.current = true; fromDraft.current = true; setNeedPick(false);
+    setText(draft.text);
+  }, [draft?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!typed.current) return;
@@ -62,7 +75,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
       setBusy(true);
       void searchLive(q, ac.signal, (list, done) => {
         if (ac.signal.aborted) return;
-        setItems(list); setHi(0); setOpen(true);
+        setItems(list); setHi(0); openList();
         if (done) setBusy(false);
         if (done && !list.length) setNote(navigator.onLine === false ? t.offlineBanner : t.noMatches);
         const asked = !!list.length && list.some((p) => p.number || p.issues);
@@ -74,6 +87,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
         if (enterPending.current && (sure || done)) {
           enterPending.current = false;
           if (sure) void pick(list[0]);
+          else if (fromDraft.current) setNeedPick(true);
         }
       }).finally(() => { if (!ac.signal.aborted) setBusy(false); });
     }, 140);
@@ -82,7 +96,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
 
   const refining = useRef<AbortController | null>(null);
   async function pick(p: Place) {
-    typed.current = false;
+    typed.current = false; fromDraft.current = false; setNeedPick(false);
     setOpen(false);
     refining.current?.abort();
     onPreview?.(null);
@@ -119,11 +133,11 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
   const showList = open && (items.length > 0 || !!note);
   return (
     <div className="placeInput">
-      <input
+      <input id={inputId} ref={inputRef}
         value={text} placeholder={placeholder} aria-label={label} autoComplete="off" spellCheck={false} enterKeyHint="search"
         role="combobox" aria-expanded={showList} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={showList && items.length ? `${id}-o${hi}` : undefined}
-        onChange={(e) => { typed.current = true; enterPending.current = false; refining.current?.abort(); setText(e.target.value); if (!e.target.value) onPick(null); }}
+        onChange={(e) => { fromDraft.current = false; setNeedPick(false); typed.current = true; enterPending.current = false; refining.current?.abort(); setText(e.target.value); if (!e.target.value) onPick(null); }}
         onFocus={(e) => { void loadEntry(); e.target.select(); onFocusField?.(e.target); if (items.length || note) setOpen(true); }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
@@ -136,6 +150,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
         }}
       />
       {busy && <span className="spin in" aria-hidden="true" />}
+      {needPick && !open && <button type="button" className="linkBtn pickHint" onClick={() => { inputRef.current?.focus(); setOpen(true); }}>{note ?? t.pickOne}</button>}
       {showList && (
         <ul className="sugg" id={listId} role="listbox" aria-label={label}>
           {note && <li className="noteItem" role="presentation">{note}</li>}
