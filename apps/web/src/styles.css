@@ -160,11 +160,15 @@ select{appearance:none;-webkit-appearance:none;padding-right:28px;background-ima
 
 /* ---- route editor ---- */
 .stopsEd{display:flex;flex-direction:column;gap:8px}
-/* the destination slides in under the truck field: the height grows smoothly, nothing below jumps */
-.reveal{display:grid;grid-template-rows:0fr;opacity:0;margin-top:-8px;transition:grid-template-rows .22s cubic-bezier(.35,.05,.2,1),opacity .22s cubic-bezier(.35,.05,.2,1),margin-top .22s cubic-bezier(.35,.05,.2,1)}
-.reveal.open{grid-template-rows:1fr;opacity:1;margin-top:0}
-.revealIn{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:8px}
-.reveal.settled .revealIn{overflow:visible}
+/* the destination slides out from under the truck field like an iOS sheet: a spring without a bounce.
+   The height grows on the same curve, so what is below moves along and nothing jumps */
+.stopsEd{--slide:.42s cubic-bezier(.32,.72,0,1)}
+@supports (transition-timing-function:linear(0,1)){.stopsEd{--slide:.42s linear(0,0.095,0.276,0.459,0.612,0.73,0.816,0.877,0.919,0.948,0.967,0.979,0.988,0.993,0.996,0.999,1)}}
+.reveal{display:grid;grid-template-rows:0fr;margin-top:-8px;overflow:hidden;transition:grid-template-rows var(--slide),margin-top var(--slide)}
+.revealIn{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:8px;opacity:0;transform:translateY(-32px);transition:transform var(--slide),opacity .2s ease-out}
+.reveal.open{grid-template-rows:1fr;margin-top:0}
+.reveal.open .revealIn{opacity:1;transform:none}
+.reveal.settled,.reveal.settled .revealIn{overflow:visible}
 .stopRow{display:flex;gap:6px;align-items:flex-start}
 .stopRow .placeInput{flex:1}
 .kBadge{flex:none;width:var(--tap);height:var(--tap);min-height:var(--tap);padding:0;border-radius:var(--r1);font-weight:800;font-size:13px;background:var(--field);color:var(--text);display:grid;place-items:center}

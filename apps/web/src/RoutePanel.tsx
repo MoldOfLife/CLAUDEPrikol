@@ -30,6 +30,10 @@ export function routeLine(s: TripState): string {
 export const pasteKey = () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 'Cmd+V' : 'Ctrl+V');
 export const isTouch = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 
+/** Keys in the truck field that bring the destination: typing, Enter, Tab forward; not Escape, Shift or a shortcut. */
+export const opensNext = (e: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean }) =>
+  (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) || e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey);
+
 /** Step 1: where the truck is, pickups / deliveries, the rate confirmation button, and what the router found. */
 export function RouteStep({ onField, onImport }: { onField?: (el: HTMLElement) => void; onImport: () => void }) {
   const { t } = useI18n();
@@ -48,20 +52,23 @@ export function RouteStep({ onField, onImport }: { onField?: (el: HTMLElement) =
   const [carOpen, setCarOpen] = useState(false);
   const touch = isTouch();
 
-  // At first only the truck field shows; tapping it slides the destination in at once (~220 ms, typing goes on).
-  // Then it stays until Next Load: folding it again would move the buttons below from under the finger.
-  const [opened, setOpened] = useState(false);
+  // At first only the truck field shows. The moment it is pressed (finger or button down, not up) or typed in,
+  // the destination slides out from under it; typing goes on meanwhile. The cursor alone does not open it: Next Load
+  // puts the cursor there by itself. Once out it stays, even with every address cleared, until the order is over
+  // (this component is then made anew).
   const filled = !!start || stops.length > 1 || stops.some((s) => s.place || s.draft || s.info);
+  const [opened, setOpened] = useState(filled);
+  useEffect(() => { if (filled) setOpened(true); }, [filled]);
   const show = opened || filled;
+  const reveal = () => setOpened(true);
   const revealRef = useRef<HTMLDivElement>(null);
   const [settled, setSettled] = useState(show); // the address list may stick out only when the slide is over
   useEffect(() => {
     if (revealRef.current) revealRef.current.inert = !show; // folded fields are not reachable by Tab
     if (!show) { setSettled(false); return; }
-    const id = window.setTimeout(() => setSettled(true), reduceMotion() ? 0 : 700); // if the end of the slide is never reported
+    const id = window.setTimeout(() => setSettled(true), reduceMotion() ? 0 : 1200); // only if the end of the slide is never reported
     return () => window.clearTimeout(id);
   }, [show]);
-  const onTruckFocus = (el: HTMLElement) => { setOpened(true); onField?.(el); };
 
   // while an address is being chosen: the miles to its one confirmed answer are asked ahead (one request, cancelled when it changes)
   const pre = useRef<{ key: string; ac: AbortController } | null>(null);
@@ -86,9 +93,10 @@ export function RouteStep({ onField, onImport }: { onField?: (el: HTMLElement) =
   return (
     <div className="stepBody">
       <div className="stopsEd">
-        <div className="stopBlock">
+        <div className="stopBlock" onPointerDown={reveal} onClick={reveal} onInput={reveal}
+          onKeyDown={(e) => { if (opensNext(e)) reveal(); }}>
           <div className="stopHead"><span className="kindTag start"><Icon name="truck" />{t.truckAt}</span></div>
-          <PlaceInput value={start} label={t.truckNow} placeholder={t.truckNow} onFocusField={onTruckFocus} onPreview={(p) => preview('start', p)} inputId="addr-start"
+          <PlaceInput value={start} label={t.truckNow} placeholder={t.truckNow} onFocusField={onField} onPreview={(p) => preview('start', p)} inputId="addr-start"
             onPick={(p) => { setStart(p); if (p) focusOn(p.lat, p.lon, p.exact ? 16 : 11); }} />
         </div>
         <div className={`reveal${show ? ' open' : ''}${settled ? ' settled' : ''}`} ref={revealRef}

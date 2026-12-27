@@ -455,7 +455,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
     say(t.filled, false, true);
   }
-  /** Next Load: the same reset as "New trip" (with Undo), then straight to the truck field. */
+  /** Next Load: the same reset as "New trip" (with Undo), then the cursor in the truck field, the only one on screen. */
   function nextLoad() {
     setView('trip');
     if (wide && !open) setOpen(true);

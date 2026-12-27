@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mercatorCum } from '../src/geo';
+import { opensNext } from '../src/RoutePanel';
 
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
@@ -23,6 +24,17 @@ describe('motion', () => {
   it('windows close through the animation, not at once', () => {
     for (const f of ['Broker.tsx', 'Importer.tsx', 'App.tsx']) expect(src(f)).toMatch(/useClosing\(/);
     expect(css).toMatch(/\.overlay\.closing\{/);
+  });
+
+  it('the destination comes out when the truck field is pressed, not when it merely gets the cursor', () => {
+    const r = src('RoutePanel.tsx');
+    expect(r).toMatch(/onPointerDown=\{reveal\}/);
+    expect(r).not.toMatch(/setOpened\(false\)/); // nothing folds it back: a new order makes the step anew
+    expect(src('App.tsx')).toMatch(/<RouteStep key=\{orderN\}/);
+    const key = (k: string, m: Partial<Record<'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey', boolean>> = {}) =>
+      opensNext({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, ...m });
+    expect(['D', '3', 'Enter', 'Tab'].map((k) => key(k))).toEqual([true, true, true, true]);
+    expect([key('Tab', { shiftKey: true }), key('Escape'), key('Shift'), key('c', { metaKey: true }), key('c', { ctrlKey: true })]).toEqual([false, false, false, false, false]);
   });
 
   it('the route is drawn in by length on the map, measured like MapLibre (Web Mercator)', () => {
