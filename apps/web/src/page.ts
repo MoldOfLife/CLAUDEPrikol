@@ -12,4 +12,9 @@ if (typeof window !== 'undefined') {
 /** The calculator stays open behind the other pages, so its shortcuts and paste must ask this first. */
 export const onPage = (p: Page) => page === p;
 export const usePage = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => page);
-export const go = (p: Page) => { window.location.hash = p === 'home' ? '' : p; };
+export const go = (p: Page) => {
+  const hash = p === 'home' ? '' : `#${p}`;
+  if (window.location.hash !== hash) { window.location.hash = hash; return; }
+  // A share link wipes itself from the address, so the address may already be right while the page is not.
+  if (page !== p) { page = p; subs.forEach((f) => f()); }
+};
