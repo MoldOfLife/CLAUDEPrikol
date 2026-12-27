@@ -6,7 +6,7 @@ import { LngLatBounds, Marker, Popup, type ExpressionSpecification, type GeoJSON
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { formatDayInTz, formatInTz, formatTimeInTz } from '@hos/engine';
-import { fmtDuration, useI18n } from './i18n';
+import { fmtDuration, useI18n, type I18n } from './i18n';
 import { cumulative, mercatorCum, pointAtMiles, reversePlace, type Place, type Route } from './geo';
 import { iconFor } from './weather';
 import { BRAND_TAG } from './stopsData';
@@ -128,6 +128,13 @@ function truckMarker(map: MLMap, at: LL) {
   return new Marker({ element: inner, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([at[1], at[0]]).addTo(map);
 }
 
+/** The map library's own texts in the language of the page. */
+const mapTexts = (t: I18n['t']) => ({
+  'NavigationControl.ZoomIn': t.mapUi.zoomIn, 'NavigationControl.ZoomOut': t.mapUi.zoomOut,
+  'GeolocateControl.FindMyLocation': t.mapUi.findMe, 'GeolocateControl.LocationNotAvailable': t.mapUi.noPlace,
+  'AttributionControl.ToggleAttribution': t.mapUi.sources, 'Map.Title': t.mapArea,
+});
+
 export function MapView() {
   const { t, locale } = useI18n();
   const tRef = useRef(t);
@@ -186,6 +193,7 @@ export function MapView() {
         // minZoom low enough that a coast-to-coast route fits on a 360 px phone
         maxBounds: US_MAX, minZoom: 1.8, maxZoom: SCHEME_MAX_ZOOM, maxPitch: 0,
         attributionControl: false, renderWorldCopies: false, fadeDuration: 0, maxTileCacheSize: 400,
+        locale: mapTexts(tRef.current),
       });
     } catch {
       setMapFail(tRef.current.noWebGL);
@@ -317,7 +325,7 @@ export function MapView() {
     map.addSource('along', { type: 'geojson', data: EMPTY, cluster: true, clusterRadius: 38, clusterMaxZoom: 8 });
     map.addLayer({ id: 'stops-cluster', type: 'circle', source: 'along', filter: ['has', 'point_count'], paint: { 'circle-color': '#1A1A1D', 'circle-stroke-color': '#A1A1AA', 'circle-stroke-width': 1.5, 'circle-radius': ['step', ['get', 'point_count'], 13, 10, 16, 40, 20] } });
     map.addLayer({ id: 'stops-count', type: 'symbol', source: 'along', filter: ['has', 'point_count'], layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': true }, paint: { 'text-color': '#F4F4F5' } });
-    map.addLayer({ id: 'stops-dot', type: 'circle', source: 'along', filter: ['!', ['has', 'point_count']], paint: { 'circle-color': ['case', ['boolean', ['feature-state', 'hi'], false], '#FFB020', '#1A1A1D'], 'circle-stroke-color': ['case', ['boolean', ['feature-state', 'hi'], false], '#0A0A0B', '#F4F4F5'], 'circle-stroke-width': 1.6, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 5, 12, 8] } });
+    map.addLayer({ id: 'stops-dot', type: 'circle', source: 'along', filter: ['!', ['has', 'point_count']], paint: { 'circle-color': ['case', ['boolean', ['feature-state', 'hi'], false], '#FFFFFF', '#1A1A1D'], 'circle-stroke-color': ['case', ['boolean', ['feature-state', 'hi'], false], '#0A0A0B', '#F4F4F5'], 'circle-stroke-width': 1.6, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 5, 12, 8] } });
     map.addLayer({ id: 'stops-tag', type: 'symbol', source: 'along', minzoom: 7, filter: ['!', ['has', 'point_count']], layout: { 'text-field': ['get', 'tag'], 'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-offset': [0, 1.25], 'text-anchor': 'top', 'text-padding': 2 }, paint: { 'text-color': '#F4F4F5', 'text-halo-color': '#0A0A0B', 'text-halo-width': 1.4 } });
     // state names: codes when far, full names closer, gone once the map's own labels take over
     map.addSource('state-names', {
@@ -409,6 +417,19 @@ export function MapView() {
       ]),
     });
   }, [start, stops, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the map's own buttons follow the language (the library reads its texts only once, at the start)
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const name = (sel: string, text: string) => box.querySelectorAll<HTMLElement>(sel).forEach((el) => { el.title = text; el.setAttribute('aria-label', text); });
+    name('.maplibregl-ctrl-zoom-in', t.mapUi.zoomIn);
+    name('.maplibregl-ctrl-zoom-out', t.mapUi.zoomOut);
+    name('.maplibregl-ctrl-geolocate:not(:disabled)', t.mapUi.findMe);
+    name('.maplibregl-ctrl-geolocate:disabled', t.mapUi.noPlace);
+    name('.maplibregl-ctrl-attrib-button', t.mapUi.sources);
+    box.querySelector('.maplibregl-canvas')?.setAttribute('aria-label', t.mapArea);
+  }, [t, ready]);
 
   // ---- requests from the panel: look at a spot / frame the route ----
   useEffect(() => {
@@ -505,7 +526,7 @@ export function MapView() {
       for (const s of plan.segments) {
         if (s.type === 'drive' || s.type === 'work') continue;
         const rest = s.type === 'reset' || s.type === 'restart';
-        const m = g.add(el(html`<div class="seg-pin ${s.type}">${trusted(iconSvg(rest ? 'bed' : 'coffee'))}${rest ? html`<b>${s.type === 'reset' ? '10h' : '34h'}</b>` : ''}</div>`), pointAtMiles(route, cum, s.milesFromStart), { z: rest ? 5 : 2 });
+        const m = g.add(el(html`<div class="seg-pin ${s.type}">${trusted(iconSvg(rest ? 'bed' : 'coffee'))}${rest ? html`<b>${s.type === 'reset' ? 10 : 34}${tRef.current.h}</b>` : ''}</div>`), pointAtMiles(route, cum, s.milesFromStart), { z: rest ? 5 : 2 });
         g.tip(m, () => html`<b>${tRef.current.seg[s.type]}</b><br>${formatTimeInTz(s.startMs, tz, locale)} ${formatDayInTz(s.startMs, tz, locale)} · ${Math.round(s.milesFromStart)} mi`, 16);
       }
       plan.arrivals.forEach((a, i) => {
@@ -534,7 +555,7 @@ export function MapView() {
       features: list.map((s, i) => ({ type: 'Feature', id: i + 1, properties: { id: s.id, tag: BRAND_TAG[s.brand] }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })),
     });
   }, [along, showStops, filter, ready]);
-  // the picked stop is amber on the map
+  // the picked stop is white on the map
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.getSource('along')) return;

@@ -38,7 +38,7 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, che
   const { t, locale } = useI18n();
   const { finishing, later, restart, lateMin, bad } = verdictOf(r, resting, null, checks);
   const first = r.segments[0];
-  const restH = restart ? '34 h' : '10 h';
+  const restH = `${restart ? 34 : 10} ${t.h}`;
   const words = lateMin !== null
     ? (lateMin > 0 ? t.lateBy(fmtDuration(lateMin, t)) : t.onTime)
     : later.length ? t.needRest(restH) : finishing ? t.finishingRestShort : t.hoursEnough;

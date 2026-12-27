@@ -4,13 +4,15 @@ import {
   computeEta, formatHHMM, formatInTz, formatTimeInTz, parseHHMM,
   NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type WorkStop,
 } from '@hos/engine';
-import { loadSaved, newId, persistSaved, type SavedEta } from './saved';
+import { addressesOf, loadSaved, newId, persistSaved, sameOrder, tripOrder, type SavedEta } from './saved';
+import { clearCaches } from './routeCache';
 // The map (and its 1 MB library) loads after the panel is already on screen.
 // the import (document readers, rules) loads only when it is first opened
 const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Importer })));
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
+import { clampRest } from './restValue';
 import { cumulative, pointAtMiles, TRUCK_MPH } from './geo';
 import { loadTowns, nearestTown, truckLocation } from './nearCity';
 import { durEn, tripFacts } from './tripFacts';
@@ -68,7 +70,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const tz = TIMEZONES.find((z) => z.id === tzId) ?? TIMEZONES[0];
   useEffect(() => { trip.set({ tz: tz.iana }); }, [tz.iana]);
 
-  const [view, setView] = useState<View>('trip');
+  const [view, setView0] = useState<View>('trip');
+  // Saved and Settings open from the top; the trip comes back where it was left
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tripScroll = useRef(0);
+  const setView = (v: View) => { if (view === 'trip' && v !== 'trip') tripScroll.current = bodyRef.current?.scrollTop ?? 0; setView0(v); };
+  useLayoutEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = view === 'trip' ? tripScroll.current : 0; }, [view]);
   const [wide, setWide] = useState(isWide);
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
@@ -99,7 +106,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return s === 'sleeper' || s === 'off' ? s : 'drive';
   });
   const setStatus = (s: DriverStatus) => { setStatusRaw(s); ls.set('status', s); };
-  const [restMin, setRestMin] = useState(0);
+  const [orderN, setOrderN] = useState(0); // grows with every order that ends
+  const [restRaw, setRestMin] = useState(0);
+  // what the slider shows is what is calculated: 20 h off duty is at most 10 h in the sleeper
+  const restMin = status === 'drive' ? restRaw : clampRest(status, restRaw);
 
   // ---- route (miles, work stops, rush-hour zones come from it) ----
   const route = useTrip((s) => s.routes[s.sel] ?? null);
@@ -251,6 +261,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [toastUndo, setToastUndo] = useState(false);
   const say = (text: string, openSaved = false, undo = false) => {
     trip.set({ toast: text }); setToastOpen(openSaved); setToastUndo(undo);
+    // Undo can be pressed only while its message is on screen; after that the deleted order is held nowhere
+    const kept = undoRef.current;
+    if (!undo) undoRef.current = null;
+    else window.setTimeout(() => { if (undoRef.current === kept) undoRef.current = null; }, 9000);
     // a message with Undo stays longer, so there is time to press it
     window.setTimeout(() => trip.set((s) => (s.toast === text ? { toast: null } : {})), undo ? 9000 : 3500);
   };
@@ -277,10 +291,26 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     };
     const next = [entry, ...saved];
     setSaved(next); persistSaved(next);
+    tripOrder.set({ order: entry.order, route: addressesOf(trip.get().stops) });
     setSaveSheet(false);
     setSaveFx('saved');
     window.setTimeout(() => setSaveFx(''), 1600);
     say(t.savedTo(entry.order), true);
+  }
+  /**
+   * Deletes saved ETAs. When the last one of an order goes, the order itself is deleted: if it is the one on the
+   * screen, its route, rate con, calculation and AI answers go too, without Undo.
+   */
+  function deleteSaved(gone: (s: SavedEta) => boolean) {
+    const order = saved.find(gone)?.order;
+    const next = saved.filter((s) => !gone(s));
+    setSaved(next); persistSaved(next);
+    if (!order || next.some((s) => sameOrder(s.order, order))) return;
+    const cur = trip.get(), link = tripOrder.get();
+    const linked = !!link && sameOrder(link.order, order);
+    if ((linked && link.route === addressesOf(cur.stops)) || (cur.load?.number && sameOrder(cur.load.number, order))) endOrder();
+    else { if (linked) tripOrder.set(null); clearCaches(); }
+    say(t.orderDeleted(order));
   }
   const recentOrders = useMemo(() => {
     const seen = new Set<string>(); const out: string[] = [];
@@ -328,7 +358,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         }, 0);
         break;
       }
-      case 'newTrip': newTrip(); break;
+      case 'newTrip': nextLoad(); break;
       case 'calculate': if (view === 'trip') calculate(); break;
       case 'copy': if (calc) copyEta(); else etaFirst(); break;
       case 'save': onSave(); break;
@@ -373,7 +403,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const verdictBad = !!verdict?.bad;
   const verdictWords = verdict
     ? (verdict.lateMin !== null ? (verdict.lateMin > 0 ? t.lateBy(fmtDuration(verdict.lateMin, t)) : t.onTime)
-      : verdict.later.length ? t.needRest(verdict.restart ? '34 h' : '10 h') : verdict.finishing ? t.finishingRestShort : t.hoursEnough)
+      : verdict.later.length ? t.needRest(`${verdict.restart ? 34 : 10} ${t.h}`) : verdict.finishing ? t.finishingRestShort : t.hoursEnough)
     : '';
   function copyEta() {
     if (!calc) { say(t.needEta); return; }
@@ -417,19 +447,43 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const prev = { stops: before.stops, load: before.load };
     const prevDoc = loadDoc.get();
     // the truck location stays; old stops, load details and rate con are replaced (Undo puts them back)
+    const prevOrder = tripOrder.get();
     trip.set({ stops, load: info, plan: null, hi: null });
-    loadDoc.set(doc);
-    undoRef.current = () => { trip.set(prev); loadDoc.set(prevDoc); };
+    loadDoc.set(doc); tripOrder.set(null);
+    undoRef.current = () => { trip.set(prev); loadDoc.set(prevDoc); tripOrder.set(prevOrder); };
     setImportIn(null);
     setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
     say(t.filled, false, true);
   }
-  function newTrip() {
+  /** Next Load: the same reset as "New trip" (with Undo), then straight to the truck field. */
+  function nextLoad() {
+    setView('trip');
+    if (wide && !open) setOpen(true);
+    newTrip();
+    window.setTimeout(() => document.getElementById('addr-start')?.focus(), 60);
+  }
+  /**
+   * The order on the screen is over: the route, the rate con with everything read from it, typed miles, the
+   * calculation, the AI answers (their block goes, its requests are cancelled) and the copies in the browser.
+   * The server keeps nothing. The driver's hours stay: they belong to the driver, not to the order.
+   * Returns the way back, for the few seconds Undo is on screen.
+   */
+  function endOrder(): () => void {
+    const prevDoc = loadDoc.get(), prevMiles = vals.miles, prevOrder = tripOrder.get();
     const undoRoute = clearRoute();
-    const prevDoc = loadDoc.get();
-    loadDoc.set(null); // the rate con goes with the trip
-    undoRef.current = () => { undoRoute(); loadDoc.set(prevDoc); };
+    loadDoc.set(null); tripOrder.set(null);
+    set('miles', '');
+    tripScroll.current = 0; if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    setImportIn(null); setBroker(false); setSaveSheet(false);
+    setOrderN((n) => n + 1); // fields and AI answers start from nothing
     setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
+    // after the page has let go of its requests: stop what is left, forget addresses, miles and routes,
+    // and take the map away from the old address
+    window.setTimeout(() => { clearCaches(true); trip.set((x) => ({ focus: null, fit: x.fit + 1 })); }, 0);
+    return () => { undoRoute(); loadDoc.set(prevDoc); tripOrder.set(prevOrder); set('miles', prevMiles); };
+  }
+  function newTrip() {
+    undoRef.current = endOrder();
     say(t.tripCleared, false, true);
   }
   const routeReady = !!(start && placed.length) || manual;
@@ -489,13 +543,15 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             {wide && <button className="iconBtn" onClick={() => setOpen(false)} title={t.hidePanel} aria-label={t.hidePanel}><Icon name="back" /></button>}
           </nav>
         </header>
+        {/* the one bright button: reset this order and start the next one, from any screen */}
+        <button className="nextLoad" onClick={nextLoad} title={keyHint(t.nextLoad, 'N', isTouch())}><Icon name="plus" />{t.nextLoad}</button>
 
-        <div className="pbody">
-          {view === 'trip' && (
-            <>
+        <div className="pbody" ref={bodyRef}>
+          {/* the trip stays mounted under Saved / Settings: typed text, answers and the rate con survive a language change */}
+          <div className="tripView" hidden={view !== 'trip'}>
               <Step n={1} title={t.step1} summary={routeSummary} folded={folded.route} active={activeStep === 1}
                 onOpen={() => setFolded((f) => ({ ...f, route: false }))}>
-                <RouteStep onField={onField} onImport={() => openImport()} onClear={newTrip} />
+                <RouteStep key={orderN} onField={onField} onImport={() => openImport()} />
               </Step>
 
               {showHours && (
@@ -527,7 +583,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                   <div className="segmented" role="radiogroup" aria-label={t.moreSettings}>
                     {(['hurry', 'normal'] as Mode[]).map((m) => (
                       <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
-                        {m === 'hurry' ? 'Hurry' : 'Normal'} · <span className="num">{SPEED_PROFILES[m]} mph</span>
+                        {t.modeName[m]} · <span className="num">{SPEED_PROFILES[m]} mph</span>
                       </button>
                     ))}
                   </div>
@@ -556,15 +612,14 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 <section className={`step ${activeStep === 3 ? 'active' : ''}`} aria-label={t.step3}>
                   <div className="stepHead"><span className="stepNum">3</span><h2>{t.step3}</h2></div>
                   <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} checks={checks} />
-                  <Suspense fallback={null}><LoadAsk getFacts={loadFacts} onCopied={() => say(t.copied)} /></Suspense>
+                  <Suspense fallback={null}><LoadAsk key={orderN} getFacts={loadFacts} onCopied={() => say(t.copied)} /></Suspense>
                 </section>
               )}
               {showStops && route && <StopsList />}
-            </>
-          )}
+          </div>
           {view === 'saved' && (
             <SavedView saved={saved} tz={tz.iana} onBack={() => setView('trip')}
-              onDelete={(id) => { const next = saved.filter((s) => s.id !== id); setSaved(next); persistSaved(next); }}
+              onDelete={(id) => deleteSaved((s) => s.id === id)} onDeleteOrder={(o) => deleteSaved((s) => sameOrder(s.order, o))}
               onCopy={(text) => { void navigator.clipboard?.writeText(text).then(() => say(t.copied), () => say(t.copyFailed)); }} />
           )}
           {view === 'settings' && (
@@ -577,7 +632,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {!wide && footer}
 
       {/* after the panel in the page order, so Tab reaches the form first; it is drawn underneath */}
-      <main className="mapArea" aria-label="Map">
+      <main className="mapArea" aria-label={t.mapArea}>
         <Suspense fallback={<div className="mapLoading" aria-busy="true"><TruckSide className="loading" /></div>}>
           <MapView />
         </Suspense>
@@ -738,7 +793,7 @@ function SaveSheet(p: { etaLabel: string; recent: string[]; initial: string; onS
   );
 }
 
-function SavedView(p: { saved: SavedEta[]; tz: string; onBack: () => void; onDelete: (id: string) => void; onCopy: (text: string) => void }) {
+function SavedView(p: { saved: SavedEta[]; tz: string; onBack: () => void; onDelete: (id: string) => void; onDeleteOrder: (order: string) => void; onCopy: (text: string) => void }) {
   const { t, locale } = useI18n();
   const [q, setQ] = useState('');
   const groups = useMemo(() => {
@@ -768,14 +823,14 @@ function SavedView(p: { saved: SavedEta[]; tz: string; onBack: () => void; onDel
           {groups.length === 0 && <div className="empty">{t.nothingFound}</div>}
           {groups.map((g) => (
             <div className="group" key={g[0].order.toUpperCase()}>
-              <div className="gh"><b>{g[0].order}</b><span className="muted small">{t.etaCount(g.length)}</span></div>
+              <div className="gh"><b>{g[0].order}</b><span className="muted small">{t.etaCount(g.length)}</span><DeleteBtn label={t.delOrder} onConfirm={() => p.onDeleteOrder(g[0].order)} /></div>
               {g.map((s, i) => (
                 <div className={`entry ${i === 0 ? 'latest' : ''}`} key={s.id}>
                   <div className="e1 num">{splitZone(formatInTz(s.etaMs, p.tz, locale))[0]} <small>{splitZone(formatInTz(s.etaMs, p.tz, locale))[1]}</small></div>
                   <div className="muted small">{t.savedAt(formatInTz(s.savedAtMs, p.tz, locale))}</div>
                   <div className="chips static">
                     <span className="num">{Math.round(s.miles)} mi</span>
-                    <span>{s.mode === 'hurry' ? 'Hurry' : 'Normal'} · {s.speedMph} mph</span>
+                    <span>{t.modeName[s.mode]} · {s.speedMph} mph</span>
                     <span className="num">{t.onRoad(formatHHMM(s.drivingMin))}</span>
                     {s.needsRest && s.resumeAtMs && <span className="bad"><Icon name="bed" />{t.resumes(s.needsRestart ? t.seg.restart : t.seg.reset, formatTimeInTz(s.resumeAtMs, p.tz, locale))}</span>}
                   </div>
@@ -793,11 +848,11 @@ function SavedView(p: { saved: SavedEta[]; tz: string; onBack: () => void; onDel
   );
 }
 
-function DeleteBtn({ onConfirm }: { onConfirm: () => void }) {
+function DeleteBtn({ onConfirm, label }: { onConfirm: () => void; label?: string }) {
   const { t } = useI18n();
   const [armed, setArmed] = useState(false);
   useEffect(() => { if (!armed) return; const x = setTimeout(() => setArmed(false), 3000); return () => clearTimeout(x); }, [armed]);
-  return <button className={`secondary ${armed ? 'danger' : ''}`} onClick={() => (armed ? onConfirm() : setArmed(true))}><Icon name="trash" />{armed ? t.delSure : t.del}</button>;
+  return <button className={`secondary ${armed ? 'danger' : ''}`} onClick={() => (armed ? onConfirm() : setArmed(true))}><Icon name="trash" />{armed ? t.delSure : label ?? t.del}</button>;
 }
 
 function SettingsView({ lang, setLang, tzId, setTz, onBack, onKeys }: { lang: Lang; setLang: (l: Lang) => void; tzId: string; setTz: (id: string) => void; onBack: () => void; onKeys: () => void }) {
@@ -837,7 +892,7 @@ function SettingsView({ lang, setLang, tzId, setTz, onBack, onKeys }: { lang: La
         {num('tr-g', t.weightLb, truck.weightLb, 'lb', 5000, 200000, (v) => setTruck({ weightLb: v }), 500)}
         {num('tr-a', t.axles, truck.axles, '#', 2, 12, (v) => setTruck({ axles: Math.round(v) }))}
       </div>
-      <div className="muted small num">{Math.floor(truck.heightIn / 12)}′{truck.heightIn % 12}″ · {truck.widthIn}″ · {truck.lengthFt}′ · {truck.weightLb.toLocaleString('en-US')} lb · {truck.axles} axles</div>
+      <div className="muted small num">{Math.floor(truck.heightIn / 12)}′{truck.heightIn % 12}″ · {truck.widthIn}″ · {truck.lengthFt}′ · {truck.weightLb.toLocaleString('en-US')} lb · {t.axles.toLowerCase()}: {truck.axles}</div>
       <button className={`switchRow ${truck.hazmat ? 'on' : ''}`} onClick={() => setTruck({ hazmat: !truck.hazmat })} role="switch" aria-checked={truck.hazmat}>
         <Icon name="warn" /><span className="swText"><b>{t.hazmat}</b></span><span className="sw" aria-hidden="true"><i /></span>
       </button>

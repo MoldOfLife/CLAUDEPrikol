@@ -181,6 +181,8 @@ export function reverseRoute() {
 /** Empties the trip; returns a function that puts it back (the Undo button). */
 export function clearRoute(): () => void {
   const { start, stops, load } = state;
+  // the old one-destination format: nothing of a deleted order stays in the browser
+  try { localStorage.removeItem('route.from'); localStorage.removeItem('route.to'); } catch { /* ignore */ }
   trip.set({ start: null, stops: [{ id: newStopId(), place: null, kind: 'delivery', dwellMin: 0 }], plan: null, hi: null, playing: false, load: null });
   return () => trip.set({ start, stops, load });
 }

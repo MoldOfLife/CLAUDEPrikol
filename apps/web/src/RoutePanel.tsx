@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatInTz, formatTimeInTz } from '@hos/engine';
 import { fmtDuration, useI18n } from './i18n';
 import { Icon } from './icons';
 import { cityState, PlaceInput } from './PlaceInput';
 import { MAX_STOPS, routeLink, type StopKind } from './share';
 import { TruckSide } from './truck';
+import { reduceMotion } from './motion';
 import { TRUCK_MPH, type Place } from './geo';
 import { fetchMiles, routePoints } from './routing';
 import { apptTimes, type Appt, type StopInfo, type Where } from './apptTime';
@@ -29,7 +31,7 @@ export const pasteKey = () => (/Mac|iPhone|iPad/.test(navigator.platform || navi
 export const isTouch = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 
 /** Step 1: where the truck is, pickups / deliveries, the rate confirmation button, and what the router found. */
-export function RouteStep({ onField, onImport, onClear }: { onField?: (el: HTMLElement) => void; onImport: () => void; onClear: () => void }) {
+export function RouteStep({ onField, onImport }: { onField?: (el: HTMLElement) => void; onImport: () => void }) {
   const { t } = useI18n();
   const start = useTrip((s) => s.start);
   const stops = useTrip((s) => s.stops);
@@ -45,6 +47,21 @@ export function RouteStep({ onField, onImport, onClear }: { onField?: (el: HTMLE
   const placedN = stops.filter((s) => s.place).length;
   const [carOpen, setCarOpen] = useState(false);
   const touch = isTouch();
+
+  // At first only the truck field shows; tapping it slides the destination in at once (~220 ms, typing goes on).
+  // Then it stays until Next Load: folding it again would move the buttons below from under the finger.
+  const [opened, setOpened] = useState(false);
+  const filled = !!start || stops.length > 1 || stops.some((s) => s.place || s.draft || s.info);
+  const show = opened || filled;
+  const revealRef = useRef<HTMLDivElement>(null);
+  const [settled, setSettled] = useState(show); // the address list may stick out only when the slide is over
+  useEffect(() => {
+    if (revealRef.current) revealRef.current.inert = !show; // folded fields are not reachable by Tab
+    if (!show) { setSettled(false); return; }
+    const id = window.setTimeout(() => setSettled(true), reduceMotion() ? 0 : 700); // if the end of the slide is never reported
+    return () => window.clearTimeout(id);
+  }, [show]);
+  const onTruckFocus = (el: HTMLElement) => { setOpened(true); onField?.(el); };
 
   // while an address is being chosen: the miles to its one confirmed answer are asked ahead (one request, cancelled when it changes)
   const pre = useRef<{ key: string; ac: AbortController } | null>(null);
@@ -71,9 +88,11 @@ export function RouteStep({ onField, onImport, onClear }: { onField?: (el: HTMLE
       <div className="stopsEd">
         <div className="stopBlock">
           <div className="stopHead"><span className="kindTag start"><Icon name="truck" />{t.truckAt}</span></div>
-          <PlaceInput value={start} label={t.truckNow} placeholder={t.truckNow} onFocusField={onField} onPreview={(p) => preview('start', p)} inputId="addr-start"
+          <PlaceInput value={start} label={t.truckNow} placeholder={t.truckNow} onFocusField={onTruckFocus} onPreview={(p) => preview('start', p)} inputId="addr-start"
             onPick={(p) => { setStart(p); if (p) focusOn(p.lat, p.lon, p.exact ? 16 : 11); }} />
         </div>
+        <div className={`reveal${show ? ' open' : ''}${settled ? ' settled' : ''}`} ref={revealRef}
+          onTransitionEnd={(e) => { if (e.target === revealRef.current && e.propertyName === 'grid-template-rows' && show) setSettled(true); }}><div className="revealIn">
         {stops.map((s, i) => {
           const last = i === stops.length - 1;
           const name = kindName(s.kind);
@@ -108,10 +127,10 @@ export function RouteStep({ onField, onImport, onClear }: { onField?: (el: HTMLE
         })}
         <div className="rowActions">
           <button className="textBtn quiet" onClick={() => addStop()} disabled={stops.length >= MAX_STOPS}><Icon name="plus" />{t.addStop}</button>
-          {(start || placedN > 0) && <button className="textBtn quiet" onClick={onClear}><Icon name="close" />{t.newTrip}</button>}
           {/* with a route already there the import stays reachable, quietly */}
           {(start || placedN > 0) && <button className="textBtn quiet" onClick={onImport} title={t.importBtn} aria-label={t.importBtn}><Icon name="pickup" />Rate con</button>}
         </div>
+        </div></div>
       </div>
 
       {!start && !placedN && (
@@ -180,9 +199,8 @@ function StopInfoLine({ info, where }: { info: StopInfo; where: Where }) {
 /** "Fri, Dec 26, 8:00 AM – 4:00 PM CST" in the stop's own zone, FCFS marked; as written when there is no time. */
 export function apptText(a: Appt, where: Where, locale: string, t: { apptWindow: (a: string, b: string) => string; fcfs: string; tzGuess: string }): string {
   const { fromMs, toMs, tz, guessed } = apptTimes(a, where);
-  const f = (ms: number, withDay: boolean) => new Intl.DateTimeFormat(locale, {
-    timeZone: tz, ...(withDay ? { weekday: 'short', month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-  }).format(ms);
+  // the US zone name (PST, CDT) in every language, as everywhere else
+  const f = (ms: number, withDay: boolean) => (withDay ? formatInTz : formatTimeInTz)(ms, tz, locale);
   const day = (ms: number) => new Intl.DateTimeFormat(locale, { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }).format(ms);
   let s = a.text;
   if (fromMs !== null && toMs !== null && toMs !== fromMs) s = t.apptWindow(f(fromMs, true), f(toMs, day(toMs) !== day(fromMs)));
