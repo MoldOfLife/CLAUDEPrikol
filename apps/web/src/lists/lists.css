@@ -27,6 +27,18 @@
 .liItem span{color:var(--text2);font-size:.8em}
 .liItem .liFor{display:flex;align-items:center;gap:.35em;color:var(--text)}
 .liFor .ic{width:1.05em;height:1.05em}
+.liWeek li{position:relative}
+.liActs{position:absolute;right:.5em;bottom:.45em;display:flex;gap:.1em;opacity:0;transition:opacity .15s}
+.liWeek li:hover .liActs,.liWeek li:focus-within .liActs,.liWeek li.on .liActs,.liActs.set{opacity:1}
+.liActs button{width:2.1em;min-height:2.1em;padding:0;border:0;border-radius:9px;background:none;color:var(--text2)}
+.liActs button:hover{background:var(--border);color:var(--text)}
+.liActs button[aria-pressed=true]{color:#FF4A4A}
+.liActs .liDel:hover{color:#FF5A5A}
+.liActs .ic{width:1.15em;height:1.15em}
+.liAsk{display:grid;grid-template-columns:1fr 1fr;gap:.6em;padding:.5em .6em;font-size:.9em;animation:pageIn .25s var(--easeOut)}
+.liAsk p{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+.liAsk button{min-height:2.6em;border-radius:11px;font-weight:650}
+.liAsk .liYes{background:#EC0000;border-color:#EC0000;color:#fff}
 .liDate{min-height:0;padding:.1em .75em .35em;border:0;background:none;color:var(--text2);font-size:.8em}
 .liDate:hover,.liWhen:hover{background:none;color:var(--text)}
 .liDoc{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -43,7 +55,7 @@
 .liWhen b{font-weight:650}
 .liWhen b::first-letter{text-transform:uppercase}
 .liWhen span{font-size:.85em;color:#000;background:var(--text);border-radius:99px;padding:.1em .7em;font-weight:650}
-.liPaper{flex:1;overflow-y:auto;padding:2em 2.4em 40vh;cursor:text}
+.liPaper{position:relative;flex:1;overflow-y:auto;padding:2em 2.4em 40vh;cursor:text}
 
 /* the text: names of the writers stand at the right end of the lines */
 .liText{outline:0;font-size:1.12em;line-height:1.6;caret-color:#FF3B3B;overflow-wrap:anywhere}
@@ -76,8 +88,18 @@
 .by{box-shadow:inset 0 -2px 0 var(--who)}
 /* an e-mail subject: marked by itself, blue under the pointer, a click copies it */
 .subj{border-bottom:1px dotted var(--text3);border-radius:4px;transition:background-color .15s,color .15s}
-.liText .subj:hover{background:rgba(59,130,246,.28);border-bottom-color:var(--route);color:#93C5FD;cursor:pointer}
-.subj:hover .r{color:inherit;background-color:transparent}
+.liText .subj:hover,.liText .subj.near{background:rgba(59,130,246,.28);border-bottom-color:var(--route);color:#93C5FD;cursor:pointer}
+.subj:hover .r,.subj.near .r{color:inherit;background-color:transparent}
+.liText .subj:has(.fm){border-bottom-style:solid}
+/* the grips at the ends of a subject: pull to correct it by hand */
+.grip{position:absolute;z-index:5;width:18px;margin-left:-9px;cursor:ew-resize;touch-action:none;animation:gripIn .18s var(--easeOut)}
+.grip::before{content:"";position:absolute;left:7.5px;top:0;bottom:0;width:3px;border-radius:3px;background:var(--route)}
+.grip::after{content:"";position:absolute;left:3px;width:12px;height:12px;border-radius:50%;background:var(--route);transition:transform .15s}
+.grip.g0::after{top:-8px}.grip.g1::after{bottom:-8px}
+.grip:hover::after{transform:scale(1.3)}
+.gripping,.gripping *{cursor:ew-resize!important;user-select:none}
+.gripping .grip{pointer-events:none}
+@keyframes gripIn{from{opacity:0;transform:scaleY(.4)}}
 .liTip{position:fixed;z-index:60;transform:translate(-50%,calc(-100% - 8px));background:var(--route);color:#fff;font-size:14px;font-weight:650;padding:5px 12px;border-radius:99px;pointer-events:none;animation:tipIn .25s var(--easeOut)}
 .eyeTip{border-radius:12px;padding:8px 14px;background:#2A2A2E;border:1px solid var(--border2);line-height:1.5;font-weight:500;white-space:nowrap}
 .eyeTip b{font-weight:700}

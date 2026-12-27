@@ -14,8 +14,8 @@
  */
 
 export const TYPES = ['p', 'h1', 'h2', 'li', 'ck', 'qt'];
-/** b bold, i italic, s struck, h marker, c red */
-export const FLAGS = 'bishc';
+/** b bold, i italic, s struck, h marker, c red; set by hand: m = this is an e-mail subject, n = this is not one */
+export const FLAGS = 'bishcmn';
 export const WEEK_MS = 7 * 86_400_000;
 export const MAX_LINE = 4000;
 export const MAX_BLOCKS = 600;
@@ -237,29 +237,82 @@ export function checkOps(/** @type {unknown} */ v, /** @type {string[]} */ team,
 }
 
 // ---- e-mail subjects in a line ----
+// The team pastes them as parts with // between:
+//   Load 70000001 // Order S100001 // Truck 400001 Doe, John Paul // Load Status Update
+//   Order P100001 // Truck 401 // Roe, Richard // Trailer W10001 (Loaded) // Flat tire // Springfield, IL
+// Their own words after it usually stand behind a dash; a breakdown usually ends with the city and the state.
 
-/** The team's usual subject: Load 70000001 // Order S100001 // Truck 400001 Doe, John Paul // Load Status Update */
-const USUAL = /\bLoad\s*#?\s*\d{4,}\s*\/\/(?:(?!\bLoad\s*#?\s*\d{4,}\s*\/\/).)*?\bLoad Status Update\b/gi;
-/** The same beginning with another ending: good enough until the AI says where it really ends. */
-const CLOSE = /\bLoad\s*#?\s*\d{4,}(?:\s*\/\/\s*[\x20-\x2e\x30-\x7e]+)+/gi;
+const START = /\b(?:load|order|truck|trailer|shipment|po|pro|bol)\s*#?\s*[a-z]{0,4}-?\d[\w-]*\s*\/\//gi;
+const DASH = /\s[-\u2013\u2014]/g;
+const TOWN = /[^,/]{2,40},\s*([A-Z]{2})\b(?:\s+\d{5}(?:-\d{4})?\b)?/g;
+const STATES = new Set(('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY '
+  + 'AB BC MB NB NL NS ON PE QC SK').split(' '));
 const HINT = /\/\/|\b(?:load|order|truck|trailer|re|fwd?|pro|po|bol|shipment|pickup|delivery|update)\b/i;
+const town = (/** @type {string} */ s) => [...s.matchAll(TOWN)].find((m) => STATES.has(m[1]));
 
-export const usualSubjects = (/** @type {string} */ text) => text.match(USUAL) ?? [];
-/** Is there something left in the line that may be a subject the rule does not know? Then the AI looks at it. */
+/**
+ * Subjects with // : from `a` to `b`, the last part begins at `last`. Not `sure` = nothing says where the subject ends
+ * and the last part is long, so it may hold the dispatcher's own words.
+ */
+export function chains(/** @type {string} */ text) {
+  const from = [...text.matchAll(START)].map((m) => m.index).filter((i) => !/\/\/\s*$/.test(text.slice(0, i)));
+  return from.flatMap((a, n) => {
+    let s = text.slice(a, from[n + 1] ?? text.length), sure = false;
+    const cut = (/** @type {number} */ i) => { s = s.slice(0, i); sure = true; };
+    const lsu = /\bLoad Status Update\b/i.exec(s);
+    if (lsu) cut(lsu.index + lsu[0].length);
+    const own = s.search(/[\u0400-\u04ff]/); // Russian is never in a subject
+    if (own >= 0) cut(own);
+    for (const m of s.matchAll(DASH)) {
+      const before = s.slice(0, m.index), t = town(before.slice(before.lastIndexOf('//') + 2));
+      // a dash with more parts after it belongs to the subject, unless the city and the state are already there
+      if (!s.includes('//', m.index) || t) { cut(m.index); break; }
+    }
+    const end = s.lastIndexOf('//') + 2, t = town(s.slice(end));
+    if (t) cut(end + t.index + t[0].length);
+    s = s.replace(/(?:[\s,;:]|\/\/)+$/, '');
+    const last = s.lastIndexOf('//') + 2;
+    if (last < 2) return [];
+    return [{ a, b: a + s.length, last: a + last, sure: sure || s.slice(last).trim().split(/\s+/).length <= 3 }];
+  });
+}
+
+/** Did somebody say by hand where the subjects of this line are? Then nobody guesses any more. */
+export const byHand = (/** @type {Block} */ b) => b.r.some((r) => /[mn]/.test(r.f ?? ''));
+
+/** Is there something in the line that may be a subject the rules do not know? Then the AI looks at it. */
 export function needsAi(/** @type {string} */ text) {
-  const rest = text.replace(USUAL, ' ');
+  let rest = '', at = 0;
+  for (const c of chains(text)) if (c.sure) { rest += `${text.slice(at, c.a)} `; at = c.b; }
+  rest += text.slice(at);
   return rest.trim().length >= 12 && /\d{4,}/.test(rest) && HINT.test(rest);
 }
 /** The part of a line everybody may see: hidden text never goes to the AI. */
 export const openText = (/** @type {Block} */ b) => toRuns(toChars(b.r.filter((r) => !r.w)).map((x) => ({ ...x, f: '', by: '' }))).map((r) => r.s).join('');
 
-/** Places of the subjects in the text: the usual ones at once, then what the AI found, then the close guess where neither saw one. @returns {[number, number][]} */
-export function subjectSpans(/** @type {string} */ text, /** @type {string[]|undefined} */ found) {
+/**
+ * Places of the subjects in the text: what people marked by hand, then the rules, then what the AI found elsewhere.
+ * Inside a subject with // the AI may only say where the last part ends: it tends to stop too early.
+ * @param {string} text @param {string[]} [found] @param {Run[]} [runs] @returns {[number, number][]}
+ */
+export function subjectSpans(text, found = [], runs = []) {
   /** @type {[number, number][]} */
   const out = [];
-  const add = (/** @type {number} */ a, /** @type {number} */ b) => { if (b > a && !out.some(([x, y]) => a < y && x < b)) out.push([a, b]); };
-  for (const m of text.matchAll(USUAL)) add(m.index, m.index + m[0].length);
-  for (const s of found ?? []) for (let i = text.indexOf(s); s && i >= 0; i = text.indexOf(s, i + s.length)) add(i, i + s.length);
-  for (const m of text.matchAll(CLOSE)) add(m.index, m.index + m[0].trimEnd().length);
+  /** @type {[number, number][]} */
+  const taken = [];
+  const hand = runs.flatMap((r) => new Array(r.s.length).fill(r.f?.includes('m') ? 'm' : r.f?.includes('n') ? 'n' : ''));
+  for (let i = 0, e = 0; i < hand.length; i = e + 1) {
+    for (e = i; hand[e] === 'm';) e++;
+    if (e > i) { out.push([i, e]); taken.push([i, e]); }
+  }
+  const add = (/** @type {number} */ a, /** @type {number} */ b, till = b) => {
+    if (b > a && !taken.some(([x, y]) => a < y && x < b) && !hand.slice(a, b).includes('n')) out.push([a, b]);
+    taken.push([a, till]);
+  };
+  /** @type {[number, number][]} */
+  const ai = [];
+  for (const s of found) for (let i = text.indexOf(s); s && i >= 0; i = text.indexOf(s, i + s.length)) ai.push([i, i + s.length]);
+  for (const c of chains(text)) add(c.a, (c.sure ? undefined : ai.find(([x, y]) => x < c.last && y > c.last && y <= c.b))?.[1] ?? c.b, c.b);
+  for (const [a, b] of ai) add(a, b);
   return out.sort((a, b) => a[0] - b[0]);
 }

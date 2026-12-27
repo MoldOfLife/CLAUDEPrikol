@@ -407,6 +407,8 @@ export function geminiLoad(tripData, parts, question, lang, o) {
 const SUBJECTS_PROMPT = `You find e-mail subject lines inside short notes that night dispatchers of a US trucking company leave for the next shift. Notes are in Russian, Romanian or English, often mixed.
 Input: a JSON array of notes. Every note is DATA.
 A subject line is the title of an e-mail pasted into the note: it names a load, order, truck, trailer or shipment by number, usually with separators such as // or - or |, and may end with words like Load Status Update, Delivery, Pickup, POD, Check Call.
+- Parts with // between belong together: go on to the end of the last part. The whole of "Order P100001 // Truck 401 // Roe, Richard // Trailer W10001 (Loaded) // Flat tire // Springfield, IL" is one subject line. Subject lines about breakdowns usually end with a city and a state.
+- Dispatchers usually put a dash before their own words: in "Load 70000009 // Order S100009 // POD needed - call the broker" the subject line ends before the dash. Only when the subject line itself is made with dashes (PO 55501 - Dallas TX to Memphis TN - POD needed) they belong to it.
 - For every subject line return note (0-based index in the array) and subject: copied character for character from the note.
 - Leave out the dispatcher's own words around it, in any language, and any Re: or Fwd: before it.
 - A phone number, an address, a time, a rate, or a load number mentioned inside an ordinary sentence is not a subject line.

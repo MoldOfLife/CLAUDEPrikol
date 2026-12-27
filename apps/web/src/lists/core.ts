@@ -17,5 +17,7 @@ export const match = core.match as (a: string, b: string) => number[];
 export const mayHide = core.mayHide as (x: { by: string; w?: string; o?: string }, me: string) => boolean;
 export const needsAi = core.needsAi as (text: string) => boolean;
 export const openText = core.openText as (b: Block) => string;
-export const subjectSpans = core.subjectSpans as (text: string, found?: string[]) => [number, number][];
+export const subjectSpans = core.subjectSpans as (text: string, found?: string[], runs?: Run[]) => [number, number][];
+export const byHand = core.byHand as (b: Block) => boolean;
+export const FLAGS = core.FLAGS as string;
 export const newId = () => { const a = crypto.getRandomValues(new Uint8Array(12)); return [...a].map((x) => (x % 36).toString(36)).join(''); };

@@ -28,6 +28,7 @@ export function Lists() {
   const [note, setNote] = useState('');
   const [aud, setAud] = useState<{ by: string; w: string[] } | null>(null); // for whom the open list is
   const [pick, setPick] = useState<string[] | null>(null); // the same while it is being chosen; null = everybody
+  const [ask, setAsk] = useState(''); // the list that is about to be deleted
   const [eye, setEye] = useState<Eye | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; n: number } | null>(null);
 
@@ -45,7 +46,7 @@ export function Lists() {
       const a = await call({ a: 'index' });
       setWho((w) => (w && w.me === a.me && w.adm === a.adm ? w : { me: a.me, team: a.team, local: a.local, adm: a.adm }));
       setLists(a.lists ?? []); setErr(null);
-      if (first.current) { first.current = false; const l = a.lists?.[0]; if (l) setOpen({ id: l.id, fresh: false, at: l.at }); }
+      if (first.current) { first.current = false; const l = a.lists?.reduce((x, y) => (y.at > x.at ? y : x), a.lists[0]); /* the newest, not the pinned one */ if (l) setOpen({ id: l.id, fresh: false, at: l.at }); }
     } catch (e) { setErr((e as ListError).code); }
   }, []);
   useEffect(() => {
@@ -72,7 +73,7 @@ export function Lists() {
         const now = JSON.stringify([x?.text, x?.hidden]);
         if (now !== chosen) { chosen = now; setNames(x?.hidden ?? []); setNote(''); } // the names stay while someone else types
       },
-      eye: setEye,
+      grip: t.grip, eye: setEye,
       copy: (text, r) => {
         void navigator.clipboard.writeText(text).then(() => setTip({ x: r.left + r.width / 2, y: r.top, n: Date.now() }), () => window.prompt(t.copyTip, text));
       },
@@ -80,11 +81,11 @@ export function Lists() {
     });
     const s = new ListSync(open.id, open.fresh, e, {
       status: (x) => { setStatus(x); if (x === 'gone') { e.lock(); void refresh(); } },
-      list: (l) => { const now = `${l.by}|${l.w}`; if (now !== was) { if (was) void refresh(); was = now; setAud({ by: l.by, w: l.w }); setPick(l.w.length ? l.w : null); } },
+      list: (l) => { const now = `${l.by}|${l.w}`; if (now !== was) { if (was || open.fresh) void refresh(); was = now; setAud({ by: l.by, w: l.w }); setPick(l.w.length ? l.w : null); } },
     });
     ed.current = e; sync.current = s;
     void s.start().then(() => { if (open.fresh) box.current?.focus(); });
-    return () => { window.clearTimeout(t1); s.stop(); e.destroy(); ed.current = null; };
+    return () => { window.clearTimeout(t1); window.setTimeout(() => void refresh(), 900); s.stop(); e.destroy(); ed.current = null; };
   }, [open, me, refresh, t]);
   useEffect(() => { ed.current?.draw(); }, [hour, name]);
   useEffect(() => { if (!tip) return; const id = window.setTimeout(() => setTip(null), 1300); return () => window.clearTimeout(id); }, [tip]);
@@ -102,6 +103,19 @@ export function Lists() {
   };
   const locked = !!sel?.hidden && !sel.mayChange;
   const say = note || (!sel?.text ? t.select : locked ? t.notMine(name(sel.owner)) : sel.hidden ? t.sees(withMe(sel.hidden)) : t.chosen(sel.text.length > 60 ? `${sel.text.slice(0, 60)}…` : sel.text));
+  const pinIt = async (l: ListInfo) => {
+    setLists((x) => x && x.map((y) => (y.id === l.id ? { ...y, pin: !l.pin } : y)).sort((p, q) => Number(q.pin) - Number(p.pin) || q.at - p.at));
+    try { await call({ a: 'pin', id: l.id, on: !l.pin }); } catch (e) { setErr((e as ListError).code); return; }
+    void refresh();
+  };
+  const remove = async (l: ListInfo) => {
+    try { await call({ a: 'del', id: l.id }); } catch (e) { if ((e as ListError).code !== 'gone') { setErr((e as ListError).code); return; } }
+    setAsk('');
+    const rest = (lists ?? []).filter((x) => x.id !== l.id);
+    setLists(rest);
+    if (open?.id === l.id) { sync.current?.drop(); const n = rest[0]; setOpen(n ? { id: n.id, fresh: false, at: n.at } : null); }
+    void refresh();
+  };
   const flip = () => setVegas((v) => !v);
 
   return (
@@ -119,15 +133,24 @@ export function Lists() {
       <aside className="liWeek" aria-label={t.title}>
         <button className="liNew" onClick={() => setOpen({ id: newId(), fresh: true, at: Date.now() })}><Icon name="plus" />{t.fresh}</button>
         {err && <p className="liErr" role="alert">{t.status[err]}</p>}
-        {lists && !lists.length && !err && <p className="muted">{t.empty}</p>}
+        {lists && !lists.length && !err && !open?.fresh && <p className="muted">{t.empty}</p>}
         <ul>
           {open?.fresh && !lists?.some((l) => l.id === open.id) && <li className="on"><div className="liItem"><b>{t.fresh}</b></div></li>}
           {lists?.map((l) => (
             <li key={l.id} className={l.id === open?.id ? 'on' : ''}>
+              {ask === l.id ? <div className="liAsk" role="alertdialog" aria-label={t.del}>
+                <p>{t.delAsk(l.title || t.untitled)}</p>
+                <button className="liYes" onClick={() => void remove(l)}>{t.yes}</button><button autoFocus onClick={() => setAsk('')}>{t.no}</button>
+              </div> : <>
               <button className="liItem" aria-current={l.id === open?.id || undefined} onClick={() => { if (l.id !== open?.id) setOpen({ id: l.id, fresh: false, at: l.at }); }}>
                 <b>{l.title || t.untitled}</b>{l.w.length > 0 && <span className="liFor"><Icon name="lock" />{withMe([l.by, ...l.w])}</span>}<span>{l.people.map(name).join(', ')}{l.tasks > 0 && ` · ${t.tasks(l.left, l.tasks)}`}</span>
               </button>
               <button className="liDate num" onClick={flip} title={t.zoneTip}>{brief.format(l.at)}</button>
+              <span className={`liActs${l.pin ? ' set' : ''}`}>
+                <button onClick={() => void pinIt(l)} aria-pressed={l.pin} title={l.pin ? t.unpin : t.pin} aria-label={l.pin ? t.unpin : t.pin}><Icon name="pushpin" /></button>
+                {l.by === me && <button className="liDel" onClick={() => setAsk(l.id)} title={t.del} aria-label={t.del}><Icon name="trash" /></button>}
+              </span>
+              </>}
             </li>
           ))}
         </ul>
@@ -140,6 +163,8 @@ export function Lists() {
               {TYPES.map((x) => <button key={x.t} onMouseDown={keep} onClick={() => ed.current?.type(x.t)} aria-pressed={sel?.type === x.t} title={t[x.t as 'h1']} aria-label={t[x.t as 'h1']}><Icon name={x.icon} /></button>)}
               <i />
               {LOOKS.map((x) => <button key={x.f} className={`look-${x.f}`} onMouseDown={keep} onClick={() => ed.current?.flag(x.f)} aria-pressed={!!sel?.flags.includes(x.f)} title={t[x.f as 'b']} aria-label={t[x.f as 'b']}><Icon name={x.icon} /></button>)}
+              <i />
+              <button onMouseDown={keep} onClick={() => ed.current?.subject()} aria-pressed={!!sel?.subj} title={t.subj} aria-label={t.subj}><Icon name="mail" /></button>
               <i />
               <button onMouseDown={keep} onClick={() => ed.current?.undo()} title={t.undo} aria-label={t.undo}><Icon name="undo" /></button>
               <button onMouseDown={keep} onClick={() => ed.current?.redo()} title={t.redo} aria-label={t.redo}><Icon name="redo" /></button>

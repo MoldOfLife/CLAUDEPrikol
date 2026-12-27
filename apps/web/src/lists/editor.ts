@@ -1,4 +1,4 @@
-import { applyOps, diffOps, match, mayHide, newId, subjectSpans, textOf, toChars, toRuns, type Block, type BlockType, type Ch } from './core';
+import { applyOps, diffOps, FLAGS, match, mayHide, newId, subjectSpans, textOf, toChars, toRuns, type Block, type BlockType, type Ch } from './core';
 
 /**
  * The text of a list on the page. `blocks` is the truth; the page is only its picture. Plain typing is left to the
@@ -6,15 +6,24 @@ import { applyOps, diffOps, match, mayHide, newId, subjectSpans, textOf, toChars
  * `blocks` and is drawn again. Text goes in with textContent only, never as markup.
  */
 export interface Pos { i: number; o: number }
-export interface Sel { text: string; hidden: string[] | null; owner: string; mayChange: boolean; flags: string; type: BlockType }
+export interface Sel { text: string; hidden: string[] | null; owner: string; mayChange: boolean; flags: string; type: BlockType; /** the cursor is in an e-mail subject */ subj: boolean }
 interface Step { before: Block[]; after: Block[]; sel: [Pos, Pos] | null; typing: number; id: string }
 /** The crossed-out eye after a hidden piece: who hid it and for whom. */
 export interface Eye { from: string; to: string[]; x: number; y: number }
-interface Hooks { eye: (e: Eye | null) => void; change: () => void; sel: (s: Sel | null) => void; copy: (text: string, at: DOMRect) => void; name: (id: string) => string; when: (ms: number) => string }
+interface Hooks { grip: string; eye: (e: Eye | null) => void; change: () => void; sel: (s: Sel | null) => void; copy: (text: string, at: DOMRect) => void; name: (id: string) => string; when: (ms: number) => string }
 
 const START: Record<string, BlockType> = { '#': 'h1', '##': 'h2', '-': 'li', '*': 'li', '[]': 'ck', '[ ]': 'ck', '>': 'qt' };
 const MD = /^(##|#|-|\*|\[ ?\]|>) /;
 const css = (id: string) => (/^[a-z]+$/.test(id) ? `by-${id}` : 'by-x');
+type Span = [number, number];
+const kind = (c: string | undefined) => (!c || /\s/.test(c) ? 0 : /[\p{L}\p{N}]/u.test(c) ? 1 : 2);
+/** The nearest place where a word or a sign begins or ends: nobody has to hit the very letter. */
+function snap(t: string, o: number) {
+  for (let d = 0; d <= t.length; d++) for (const x of [o + d, o - d]) if (x >= 0 && x <= t.length && (x === 0 || x === t.length || kind(t[x - 1]) !== kind(t[x]))) return x;
+  return o;
+}
+/** What the next letter takes over from the one before it: not the mark of a subject when that ends here. */
+const carry = (like?: Ch, then?: Ch) => [...(like?.f ?? '')].filter((x) => !'mn'.includes(x) || then?.f.includes(x)).join('');
 const clean = (s: string) => s.replace(/\u00a0/g, ' ').replace(/[\n\r\u200b]/g, '');
 
 export class Editor {
@@ -26,6 +35,10 @@ export class Editor {
   private off: (() => void)[] = [];
   private closed = false;
   private over: Element | null = null; // the eye under the pointer
+  private grips = [0, 1].map((n) => { const g = document.createElement('i'); g.className = `grip g${n}`; g.hidden = true; return g; });
+  private near: { ln: HTMLElement; b: Block; span: Span } | null = null; // the subject the grips stand at
+  private dragging = false;
+  private gripT = 0;
   private drawn = new WeakMap<Element, Block>(); // what a line shows, so that untouched lines cost nothing
 
   constructor(readonly el: HTMLElement, public me: string, private h: Hooks) {
@@ -54,12 +67,22 @@ export class Editor {
       const s = (e.target as HTMLElement).closest<HTMLElement>('.subj');
       if (s && getSelection()?.isCollapsed !== false) this.h.copy(s.textContent ?? '', s.getBoundingClientRect());
     });
+    this.grips.forEach((g, n) => {
+      g.title = h.grip;
+      el.parentElement?.append(g);
+      on(g, 'mousedown', (e: MouseEvent) => e.preventDefault());
+      on(g, 'mouseenter', () => window.clearTimeout(this.gripT));
+      on(g, 'mouseleave', () => this.away());
+      on(g, 'pointerdown', (e: PointerEvent) => { e.preventDefault(); this.drag(n); });
+    });
     on(el, 'mousemove', (e: MouseEvent) => {
+      const s = (e.target as HTMLElement).closest<HTMLElement>('.subj');
+      if (s && !e.buttons) this.reach(s); else this.away();
       const x = (e.target as HTMLElement).closest<HTMLElement>('.eye'), r = x ? [...x.getClientRects()].pop() : undefined;
       const w = x ? parseFloat(getComputedStyle(x).paddingRight) : 0;
       this.look(x && r && e.clientX >= r.right - w && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom ? x : null, r, w);
     });
-    on(el, 'mouseleave', () => this.look(null));
+    on(el, 'mouseleave', () => { this.look(null); this.away(); });
     if (el.parentElement) on(el.parentElement, 'scroll', () => this.look(null));
     on(document, 'selectionchange', () => { if (el.contains(getSelection()?.anchorNode ?? null)) this.tell(); });
   }
@@ -69,7 +92,131 @@ export class Editor {
     this.el.classList.toggle('onEye', !!x);
     this.h.eye(x && r ? { from: x.dataset.o ?? '', to: (x.dataset.w ?? '').split(','), x: r.right - w / 2, y: r.top } : null);
   }
-  destroy() { this.look(null); this.off.forEach((f) => f()); this.el.replaceChildren(); }
+
+  // ---- the edges of a subject: pull one to say by hand where the subject begins or ends ----
+  private reach(s: HTMLElement) {
+    window.clearTimeout(this.gripT);
+    this.gripT = 0;
+    const ln = s.closest<HTMLElement>('.ln'), b = this.blocks.find((x) => x.id === ln?.dataset.id);
+    if (this.dragging || this.closed || !ln || !b) return;
+    const span = this.spans(b).find((x) => String(x[0]) === s.dataset.n);
+    if (!span) return;
+    this.near = { ln, b, span };
+    this.setGrips(ln);
+  }
+  /** The text was drawn again: the grips stay if the subject is still there. */
+  private keepGrips() {
+    if (!this.near) return;
+    const { ln, span } = this.near, b = this.blocks.find((x) => x.id === ln.dataset.id);
+    const now = this.dragging ? span : b && this.spans(b).find((x) => x[0] === span[0]);
+    if (!b || !now || !ln.isConnected) return this.hideGrips();
+    if (!this.dragging) this.near = { ln, b, span: now };
+    this.setGrips(ln);
+  }
+  private away() {
+    if (this.gripT || this.dragging || !this.near) return;
+    this.gripT = window.setTimeout(() => { this.gripT = 0; if (!this.dragging) this.hideGrips(); }, 350);
+  }
+  private hideGrips() { this.near = null; this.el.querySelectorAll('.subj.near').forEach((s) => s.classList.remove('near')); this.grips.forEach((g) => { g.hidden = true; }); }
+  /** The grips stand in the scrolling paper, so they move with the text. */
+  private setGrips(ln: HTMLElement) {
+    const s = this.near && ln.querySelector<HTMLElement>(`.subj[data-n="${this.near.span[0]}"]`), paper = this.el.parentElement;
+    if (!s || !paper) return this.hideGrips();
+    if (!s.classList.contains('near')) { this.el.querySelectorAll('.subj.near').forEach((x) => x.classList.remove('near')); s.classList.add('near'); }
+    const all = [...s.getClientRects()].filter((r) => r.width > 0), at = paper.getBoundingClientRect();
+    [all[0], all[all.length - 1]].forEach((r, n) => {
+      const g = this.grips[n];
+      g.hidden = !r;
+      if (!r) return;
+      g.style.left = `${(n ? r.right : r.left) - at.left + paper.scrollLeft}px`;
+      g.style.top = `${r.top - at.top + paper.scrollTop}px`;
+      g.style.height = `${r.height}px`;
+    });
+  }
+  /** The letter of this line that is nearest to the pointer. */
+  private spot(ln: HTMLElement, x: number, y: number): number | null {
+    const r = ln.getBoundingClientRect(), c = getComputedStyle(ln);
+    x = Math.max(r.left + parseFloat(c.paddingLeft) + 1, Math.min(r.right - parseFloat(c.paddingRight) - 1, x));
+    y = Math.max(r.top + parseFloat(c.paddingTop) + 3, Math.min(r.bottom - parseFloat(c.paddingBottom) - 3, y));
+    const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+    const p = d.caretPositionFromPoint?.(x, y), q = p ? null : document.caretRangeFromPoint?.(x, y);
+    const at = p ? this.pos(p.offsetNode, p.offset) : q ? this.pos(q.startContainer, q.startOffset) : null;
+    return at && this.el.children[at.i] === ln ? at.o : null;
+  }
+  private drag(n: number) {
+    const was = this.near;
+    if (!was || this.closed) return;
+    const { ln, b, span } = was, t = textOf(b.r), stop = new AbortController(), o = { signal: stop.signal };
+    let now: Span = span;
+    this.dragging = true;
+    document.documentElement.classList.add('gripping');
+    const end = (keep: boolean) => {
+      stop.abort();
+      this.dragging = false;
+      document.documentElement.classList.remove('gripping');
+      this.hideGrips();
+      this.drawn.delete(ln);
+      const cur = this.blocks.find((x) => x.id === b.id); // someone may have changed the line meanwhile
+      if (keep && cur && (now[0] !== span[0] || now[1] !== span[1]) && textOf(cur.r) === t) this.commit(this.blocks.map((x) => (x === cur ? this.marked(cur, now) : x)), this.sel()); else this.draw();
+    };
+    window.addEventListener('pointermove', (e) => {
+      if (!e.buttons) return end(true);
+      const cur = this.blocks.find((q) => q.id === b.id);
+      if (!cur || textOf(cur.r) !== t) return end(false); // someone has just changed this very line
+      const p = this.spot(ln, e.clientX, e.clientY);
+      if (p === null) return;
+      let [x, y] = span;
+      if (n) y = Math.max(snap(t, p), x + 1); else x = Math.min(snap(t, p), y - 1);
+      while (x < y - 1 && /[\s/]/.test(t[x])) x++; // never begins or ends with the //
+      while (y > x + 1 && /[\s/]/.test(t[y - 1])) y--;
+      if (x === now[0] && y === now[1]) return;
+      now = [x, y];
+      this.near = { ln, b, span: now };
+      this.paint(ln, this.marked(b, now), b.r[0]?.by);
+      this.setGrips(ln);
+    }, o);
+    window.addEventListener('pointerup', () => end(true), o);
+    window.addEventListener('pointercancel', () => end(false), o);
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') end(false); }, o);
+  }
+  private spans(b: Block): Span[] { return subjectSpans(textOf(b.r), b.m, b.r); }
+  /** The line with exactly this piece as a subject (or, `off`, as none); other subjects it touches give way. */
+  private marked(b: Block, [x, y]: Span, off = false): Block {
+    const old = this.spans(b).filter(([p, q]) => p < y && x < q), inside = (i: number, l: Span[]) => l.some(([p, q]) => i >= p && i < q);
+    return { ...b, r: toRuns(toChars(b.r).map((c, i) => {
+      const on = i >= x && i < y;
+      if (!on && !inside(i, old)) return c;
+      const f = c.f.replace(/[mn]/g, '');
+      return { ...c, f: on ? f + (off ? 'n' : 'm') : f };
+    })) };
+  }
+  /** The button: the chosen text is a subject; pressed in a subject, it is none; pressed again, the rules decide. */
+  subject(): boolean {
+    const s = this.sel();
+    if (!s || this.closed) return false;
+    const [a, z] = s;
+    let done = false;
+    const next = this.blocks.map((b, i) => {
+      if (i < a.i || i > z.i) return b;
+      const t = textOf(b.r), c = toChars(b.r), spans = this.spans(b);
+      let x = i === a.i ? a.o : 0, y = i === z.i ? z.o : t.length;
+      if (this.same(s)) {
+        const at = spans.find(([p, q]) => x >= p && x <= q);
+        if (at) { done = true; return this.marked(b, at, true); }
+        if (!(c[x]?.f.includes('n') || c[x - 1]?.f.includes('n'))) return b;
+        done = true;
+        return { ...b, r: toRuns(c.map((k) => ({ ...k, f: k.f.replace('n', '') }))) };
+      }
+      while (x < y && !kind(t[x])) x++;
+      while (y > x && !kind(t[y - 1])) y--;
+      if (x === y) return b;
+      done = true;
+      return this.marked(b, [x, y], spans.some(([p, q]) => p === x && q === y));
+    });
+    if (done) this.commit(next, s);
+    return done;
+  }
+  destroy() { window.clearTimeout(this.gripT); this.grips.forEach((g) => g.remove()); this.look(null); this.off.forEach((f) => f()); this.el.replaceChildren(); }
 
   // ---- drawing ----
   load(blocks: Block[]) { this.past = []; this.future = []; this.blocks = blocks; this.fill(); this.draw(); }
@@ -95,15 +242,18 @@ export class Editor {
       if (ln.dataset.who !== label) ln.dataset.who = label;
       const at = label ? this.h.when(b.at) : '';
       if (ln.dataset.at !== at) ln.dataset.at = at;
-      this.paint(ln, b, names[0]);
+      // a line whose subject is being pulled shows where it is now, also when a save or another person draws the text again
+      const held = this.dragging && this.near?.b.id === b.id && textOf(this.near.b.r) === textOf(b.r) ? this.near.span : null;
+      this.paint(ln, held ? this.marked(b, held) : b, names[0]);
     });
     have.forEach((c) => c.remove());
+    this.keepGrips();
   }
 
   private paint(ln: HTMLElement, b: Block, first: string | undefined) {
     if (this.drawn.get(ln) === b) return;
     this.drawn.set(ln, b);
-    const box = document.createElement('div'), text = textOf(b.r), spans = subjectSpans(text, b.m);
+    const box = document.createElement('div'), text = textOf(b.r), spans = subjectSpans(text, b.m, b.r);
     let at = 0;
     b.r.forEach((r, k) => {
       const then = b.r[k + 1], last = !!r.w && !(then?.w === r.w && then.o === r.o);
@@ -202,6 +352,7 @@ export class Editor {
       text: r ? this.textIn(r).replace(/\s+/g, ' ').trim() : '', type: this.blocks[s[0].i].t,
       hidden: hid.length ? [...new Set(hid.flatMap((x) => x.w.split(',')))] : null, owner: hid[0]?.o ?? '',
       mayChange: l.some((x) => mayHide(x, this.me)),
+      subj: this.spans(this.blocks[s[0].i]).some(([p, q]) => s[0].o >= p && (s[1].i > s[0].i ? q : s[1].o) <= q),
       flags: [...'bishc'].filter((f) => (chosen.length > 0 && chosen.every((x) => x.f.includes(f))) !== (this.same(s) && this.next.includes(f))).join(''),
     });
   }
@@ -249,7 +400,7 @@ export class Editor {
     const many = parts.length > 1;
     const out = parts.map((s, n): Block => {
       const [txt, t] = many && (n > 0 || !left.length) ? type(s, n === 0 ? A.t : A.t === 'li' || A.t === 'ck' ? A.t : 'p') : [s, n === 0 ? A.t : 'p'];
-      const c = [...(n === 0 ? left : []), ...this.mk(txt, n === 0 && like?.w ? like : undefined, n === 0 ? like?.f : ''), ...(n === parts.length - 1 ? right : [])];
+      const c = [...(n === 0 ? left : []), ...this.mk(txt, n === 0 && like?.w ? like : undefined, n === 0 ? carry(like, right[0]) : ''), ...(n === parts.length - 1 ? right : [])];
       return n === 0 ? { ...A, t, r: toRuns(c) } : { id: newId(), t, r: toRuns(c), at: Date.now() };
     });
     const last = out[out.length - 1];
@@ -312,10 +463,10 @@ export class Editor {
       while (z < old.length - a && z < now.length - a && old[old.length - 1 - z] === now[now.length - 1 - z]) z++;
     }
     const like = c[a - 1], add = now.slice(a, now.length - z);
-    let f = like?.f ?? '';
+    let f = carry(like, c[c.length - z]);
     for (const x of this.next) f = f.includes(x) ? f.replace(x, '') : f + x;
     this.next = '';
-    let r = [...c.slice(0, a), ...this.mk(add, like, [...'bishc'].filter((x) => f.includes(x)).join('')), ...c.slice(c.length - z)];
+    let r = [...c.slice(0, a), ...this.mk(add, like, [...FLAGS].filter((x) => f.includes(x)).join('')), ...c.slice(c.length - z)];
     let t = b.t, o = p.o;
     const m = add === ' ' ? MD.exec(now) : null;
     if (m && o === m[0].length) { t = START[m[1]]; r = r.slice(o); o = 0; }
@@ -335,7 +486,7 @@ export class Editor {
     if (!s || this.closed) return;
     if (this.same(s)) { this.next = this.next.includes(f) ? this.next.replace(f, '') : this.next + f; this.tell(); return; }
     const on = this.letters(s).every((x) => x.f.includes(f));
-    this.commit(this.each(s, (x) => ({ ...x, f: [...'bishc'].filter((y) => (y === f ? !on : x.f.includes(y))).join('') })), s);
+    this.commit(this.each(s, (x) => ({ ...x, f: [...FLAGS].filter((y) => (y === f ? !on : x.f.includes(y))).join('') })), s);
   }
   type(t: BlockType) {
     const s = this.sel();
