@@ -12,6 +12,16 @@ describe('the after-hours schedule', () => {
     });
   });
 
+  it('from Monday to Friday a night starts at 00:00 and a day shift ends at 17:00, and one shift hands over to the next', () => {
+    for (let day = 0; day < 5; day++) {
+      const all = shiftsOf(day), night = all.filter((s) => s.from === 0), later = all.filter((s) => s.from > 0);
+      expect(night).toHaveLength(3);
+      expect(later).toHaveLength(2);
+      for (const s of later) expect(s.to, `${s.who} ${day}`).toBe(17);
+      expect(later[0].from).toBeLessThanOrEqual(night[night.length - 1].to); // the day is here before the night has gone
+    }
+  });
+
   it('every minute of the week somebody covers: the team or the regular dispatch', () => {
     for (let day = 0; day < 7; day++) for (let min = 0; min < 1440; min += 30) expect(onShift({ day, min }).length > 0 || dispatchOn({ day, min }), `${day} ${min}`).toBe(true);
   });

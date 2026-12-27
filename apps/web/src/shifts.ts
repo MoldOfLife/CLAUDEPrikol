@@ -3,6 +3,8 @@ import type { Lang } from './i18n';
 /**
  * The weekly schedule of the after-hours team, from the team's table "AH_shift_updated_November 25".
  * Everything is Moldova time, one row per day from 00:00 to 24:00. To change a shift, change the numbers here.
+ * The hours are the table's; the clock follows the team's rule: a night starts at 00:00, a day shift from Monday to
+ * Friday always ends at 17:00 (the table has 10-18 on Tuesday and 9-18 on Friday). Saturday and Sunday are as in the table.
  * First names only: no surnames, no e-mails.
  */
 export const SHIFT_TZ = 'Europe/Chisinau';
@@ -13,11 +15,11 @@ export const WEEK = {
   sveat: [null, [0, 10], null, [0, 9], [0, 10], null, [10, 24]],
   olga: [null, [0, 8], [0, 8], [9, 17], null, [0, 8], [0, 10]],
   damian: [null, [0, 8], [0, 8], null, [0, 8], [15, 24], [15, 24]],
-  danu: [[0, 9], [10, 18], [9, 17], null, null, null, [0, 10]],
-  augustin: [[9, 17], [10, 18], [9, 17], null, null, [0, 10], [0, 10]],
-  ion: [[0, 10], null, null, [8, 17], [9, 18], [0, 11], null],
+  danu: [[0, 9], [9, 17], [9, 17], null, null, null, [0, 10]],
+  augustin: [[9, 17], [9, 17], [9, 17], null, null, [0, 10], [0, 10]],
+  ion: [[0, 10], null, null, [8, 17], [8, 17], [0, 11], null],
   boris: [[0, 9], null, null, [0, 9], [0, 9], [10, 24], null],
-  timur: [[8, 17], null, [0, 10], [0, 10], [9, 18], null, null],
+  timur: [[8, 17], null, [0, 10], [0, 10], [8, 17], null, null],
 } satisfies Record<string, readonly (Hours | null)[]>;
 export type Who = keyof typeof WEEK;
 
