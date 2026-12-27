@@ -1,13 +1,13 @@
-import { diffOps, needsAi, openText, textOf, type Block } from './core';
+import { byHand, diffOps, needsAi, openText, textOf, type Block } from './core';
 import type { Editor } from './editor';
 
 /** Talking to /api/lists. The server knows who is signed in; what I may not see never arrives here. */
 export type Code = 'signin' | 'auth-off' | 'store-off' | 'gone' | 'size' | 'rate' | 'net';
 export class ListError extends Error { constructor(readonly code: Code) { super(code); } }
-export interface ListInfo { id: string; at: number; by: string; w: string[]; people: string[]; title: string; left: number; tasks: number }
+export interface ListInfo { id: string; at: number; by: string; w: string[]; pin: boolean; people: string[]; title: string; left: number; tasks: number }
 /** `w`: the people the list is for; empty = everybody. */
 export interface ListData { id: string; at: number; by: string; w: string[]; rev: number; blocks: Block[] }
-export interface Answer { me: string; team: string[]; local: boolean; lists?: ListInfo[]; list?: ListData; same?: boolean }
+export interface Answer { me: string; team: string[]; local: boolean; /** the site has an admin who also sees hidden text */ adm: boolean; lists?: ListInfo[]; list?: ListData; same?: boolean }
 
 const PERSON = 'lists.person'; // only on the dev server of this computer, where there is no sign-in
 export const localPerson = { get: () => { try { return sessionStorage.getItem(PERSON) ?? ''; } catch { return ''; } }, set: (v: string) => { try { sessionStorage.setItem(PERSON, v); } catch { /* ignore */ } } };
@@ -71,6 +71,9 @@ export class ListSync {
     document.removeEventListener('visibilitychange', this.wake);
     window.removeEventListener('pagehide', this.leave);
   }
+
+  /** The list is deleted: what is not sent yet must not go after it. */
+  drop() { this.dead = true; this.stop(); }
 
   /** An untouched new list is not sent: it appears for others with its first letter. */
   private ops() {
@@ -138,7 +141,7 @@ export class ListSync {
   private askAi(ms: number, again = true) {
     window.clearTimeout(this.aiT);
     this.aiT = window.setTimeout(async () => {
-      const ids = this.srv.filter((b) => this.aiFor.has(b.id) && !b.m && needsAi(openText(b))).map((b) => b.id).slice(0, 12);
+      const ids = this.srv.filter((b) => this.aiFor.has(b.id) && !b.m && !byHand(b) && needsAi(openText(b))).map((b) => b.id).slice(0, 12);
       this.aiFor.clear();
       if (!ids.length || this.dead || this.few) return;
       const sent = this.srv;

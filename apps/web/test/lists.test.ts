@@ -9,6 +9,8 @@ import { memoryStore, redisStore, sealer, storeEnv } from '../../../api/_lib/lis
 import { makeLists, personOf } from '../../../api/lists.mjs';
 // @ts-ignore plain JS modules
 import { cleanSubjects } from '../../../api/_lib/gemini.mjs';
+// @ts-ignore plain JS modules
+import { SUBJECT_BOOK } from '../../../api/_lib/subjectbook.mjs';
 
 type R = { s: string; f?: string; by: string; w?: string; o?: string };
 const no = () => false;
@@ -99,13 +101,71 @@ describe('e-mail subjects', () => {
     expect(needsAi(`следить за ${SUBJ} до 9 утра`)).toBe(false);
   });
   it('others go to the AI, plain notes do not', () => {
-    expect(needsAi('Load 70000001 // Order S100001 // Delivery appointment проверить')).toBe(true);
+    expect(needsAi('Load 70000001 // Order S100001 // Delivery appointment проверить')).toBe(false); // Russian ends it
+    expect(needsAi('PO 88121 - Dallas - POD needed')).toBe(true);
+    expect(needsAi('Highway Identity Alert - 61250080 проверить')).toBe(true); // no Load and no Order in it
     expect(needsAi('позвонить водителю в 06:30')).toBe(false);
     expect(needsAi('телефон 3125550172 звонить ночью')).toBe(false);
     const s = 'Load 70000001 // Order S100001 // POD needed проверить';
     expect(cut(s)).toEqual(['Load 70000001 // Order S100001 // POD needed']);
     expect(cut(s, [])).toHaveLength(1); // the AI overlooked it: the rule still marks it
     expect(cut(s, ['Load 70000001 // Order S100001 // POD needed'])).toHaveLength(1);
+  });
+  const BREAK = 'Order P100001 // Truck 401 // Roe Poe, Richard // Trailer W10001 (Loaded) // Flat tire // Springfield, IL';
+  it('a breakdown goes to the city and the state; own words behind a dash or in Russian stay out', () => {
+    for (const own of ['', ' - ждём сервис', ' -waiting for service', ' ждём сервис', ' driver at TA', ' - спросить // потом ещё раз']) {
+      expect(cut(`Следить: ${BREAK}${own}`)).toEqual([BREAK]);
+      expect(needsAi(`Следить: ${BREAK}${own}`)).toBe(false);
+    }
+    expect(cut(`${BREAK} - ок, ${SUBJ} и ещё`)).toEqual([BREAK, SUBJ]);
+    expect(cut('Load 70000001 // Order 5 - partial // Truck 9 // Load Status Update')).toHaveLength(1);
+    expect(cut('Order P100001 // Truck 401 // Roe, Al // POD needed - call broker')).toEqual(['Order P100001 // Truck 401 // Roe, Al // POD needed']);
+  });
+  it('the AI cannot stop before the last part, it may only shorten that', () => {
+    expect(cut(BREAK, ['Order P100001 // Truck 401 // Roe Poe, Richard // Trailer W10001 (Loaded)'])).toEqual([BREAK]);
+    const long = 'Order P100001 // Truck 401 // POD needed please call the broker back';
+    expect(needsAi(long)).toBe(true);
+    expect(cut(long)).toEqual([long]);
+    expect(cut(long, ['Order P100001 // Truck 401 // POD needed'])).toEqual(['Order P100001 // Truck 401 // POD needed']);
+    expect(cut(long, ['Order P100001 // Truck 401'])).toEqual([long]);
+  });
+  it('what is marked by hand wins, also after somebody else has changed the line', () => {
+    const text = `${BREAK} call`, end = BREAK.indexOf(' // Flat');
+    const runs = [{ s: text.slice(0, end), f: 'm', by: 'danu' }, { s: text.slice(end), by: 'danu' }];
+    const by = (r: R[]) => subjectSpans(textOf(r), [BREAK], r).map(([a, b]: number[]) => textOf(r).slice(a, b));
+    expect(by(runs)).toEqual([text.slice(0, end)]);
+    const plain = [{ s: text, by: 'danu' }];
+    const ion = mergeRuns(plain, plain, [{ s: 'Срочно: ', by: 'ion' }, ...plain], 'ion', () => true);
+    expect(by(mergeRuns(ion, plain, runs, 'olga', () => true))).toEqual([text.slice(0, end)]);
+    expect(by([{ s: text, f: 'n', by: 'danu' }])).toEqual([]);
+  });
+  it('every subject of the book is found whole, whatever stands around it', () => {
+    const all = Object.values(SUBJECT_BOOK).flat();
+    expect(all.length).toBeGreaterThan(30);
+    for (const s of all) for (const t of [s, `Следить: ${s} - ждём ответ`, `ответить на ${s} до 9 утра`, `${s} - call the broker`, `Re: ${s}`]) {
+      expect(cut(t)).toEqual([s]);
+      expect(needsAi(t)).toBe(false);
+    }
+  });
+  it("a broker's subject begins with his words, our own thread with its numbers", () => {
+    const l = 'Load #70000003 // Order #S100003', ours = 'Load 70000003 // Order S100003 // Truck 400003 Poe, Ann';
+    expect(cut(`Status Update Request // ${l} и CANCELLED LOAD - ${l}`)).toEqual([`Status Update Request // ${l}`, `CANCELLED LOAD - ${l}`]);
+    expect(cut(`call the broker about Status Update Request // ${l}`)).toEqual([`Status Update Request // ${l}`]);
+    expect(cut(`Echo Global Logistics - Status Update Request // ${l}`)).toEqual([`Echo Global Logistics - Status Update Request // ${l}`]);
+    expect(cut(`ответить на status update request // ${l}`)).toEqual([`status update request // ${l}`]);
+    for (const own of ['Срочно', 'Check', 'Urgent']) expect(cut(`${own} - ${ours} // Load Status Update`)).toEqual([`${ours} // Load Status Update`]);
+    expect(cut(`${ours} // Detention Request call the broker back`)).toEqual([`${ours} // Detention Request`]);
+    expect(cut(`${l} call the broker back in the morning`)).toEqual([l]);
+  });
+  it('a doubtful beginning: the short one until the AI says more', () => {
+    const l = 'Load #70000003 // Order #S100003';
+    expect(needsAi(`TQL - ${l}`)).toBe(true);
+    expect(cut(`TQL - ${l}`)).toEqual([l]);
+    expect(cut(`TQL - ${l}`, [`TQL - ${l}`])).toEqual([`TQL - ${l}`]);
+    expect(cut(`Call Broker - ${l}`, [l])).toEqual([l]);
+  });
+  it('plain notes with a number stay plain', () => {
+    for (const s of ['Load 70000003 - rate confirmation нужен', 'Truck 400003 is at the shop, load 70000003 late', 'позвонить по Load 70000003 в 6 утра', 'Project44 // спросить', 'Rate Con for Load 70000003 is wrong - ask']) expect(cut(s)).toEqual([]);
   });
   it('the AI answer counts only if it stands in the note letter for letter', () => {
     expect(cleanSubjects({ found: [{ note: 0, subject: 'PO 88121 - Dallas' }, { note: 0, subject: 'PO 99999 - Dallas' }, { note: 7, subject: 'PO 88121 - Dallas' }] }, ['x PO 88121 - Dallas y'])).toEqual([['PO 88121 - Dallas']]);
@@ -174,6 +234,48 @@ describe('/api/lists', () => {
     for (const w of [['nobody'], 'olga', [1], ['x:c'], null]) expect((await call(h, { a: 'save', id, w, ops: [] }, a)).error).toBe('input');
     expect((await call(h, { a: 'save', id, w: ['danu'], ops: [] }, a)).list.w).toEqual(['danu']);
     expect((await call(h, { a: 'get', id }, b)).status).toBe(404);
+  });
+  it('the admin reads hidden text and every list, opens nothing to others, and nobody is told who it is', async () => {
+    const h = makeLists({ ...ENV, TEAM_NAMES: `${ENV.TEAM_NAMES}, boris=c@example.com`, LISTS_ADMIN: 'boris' }, fetch, memoryStore());
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => hdr(`${x}@example.com`)), id = 'list001', two = 'list002';
+    const secret = { s: 'тайна', by: 'danu', w: 'olga', o: 'danu' }, runs = [{ s: 'всем ', by: 'danu' }, secret, { s: ' конец', by: 'danu' }];
+    await call(h, { a: 'save', id, fresh: true, ops: [set('aaaaaa', runs)] }, a);
+    await call(h, { a: 'save', id: two, fresh: true, w: ['olga'], ops: [set('bbbbbb', [{ s: 'для Оли', by: 'danu' }])] }, a);
+    const r = await call(h, { a: 'get', id }, c);
+    expect(r.list.blocks[0].r).toEqual(runs); // from whom and for whom
+    expect((await call(h, { a: 'index' }, c)).lists).toHaveLength(2);
+    // he writes next to it: his letters stand where he put them, the hidden piece stays hidden
+    const next = [runs[0], secret, { s: '! конец', by: 'danu' }];
+    const w = await call(h, { a: 'save', id, ops: [{ ...set('aaaaaa', next), base: runs }] }, c);
+    expect(w.list.blocks[0].r).toEqual([runs[0], secret, { s: '!', by: 'boris' }, { s: ' конец', by: 'danu' }]);
+    // he can open neither the text nor the list
+    const base = w.list.blocks[0].r, open = base.map((x: R) => (x.w ? { s: x.s, by: x.by } : x));
+    expect((await call(h, { a: 'save', id, ops: [{ ...set('aaaaaa', open), base }] }, c)).list.blocks[0].r[1]).toEqual(secret);
+    expect((await call(h, { a: 'save', id: two, w: [], ops: [] }, c)).error).toBe('owner');
+    // everybody knows that there is an admin, nobody hears who
+    const seen = await call(h, { a: 'get', id }, b);
+    expect([seen.adm, Object.keys(seen).sort().join()]).toEqual([true, 'adm,list,local,me,status,team']);
+    expect((await call(makeLists(ENV, fetch, memoryStore()), { a: 'index' }, a)).adm).toBe(false);
+    // without the setting the same person sees nothing of it
+    const plain = makeLists({ ...ENV, TEAM_NAMES: `${ENV.TEAM_NAMES}, boris=c@example.com`, LISTS_ADMIN: 'x:c' }, fetch, memoryStore());
+    await call(plain, { a: 'save', id, fresh: true, ops: [set('aaaaaa', runs)] }, a);
+    expect(JSON.stringify(await call(plain, { a: 'get', id }, c))).not.toMatch(/тайна/);
+  });
+  it('pin: on top for everybody; delete: only by the one who started it', async () => {
+    const h = makeLists(ENV, fetch, memoryStore());
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => hdr(`${x}@example.com`)), top = async (who: any) => (await call(h, { a: 'index' }, who, NOW + 5000)).lists.map((l: any) => [l.id, l.pin]);
+    await call(h, { a: 'save', id: 'list001', fresh: true, ops: [set('aaaaaa', [{ s: 'x', by: 'danu' }])] }, a);
+    await call(h, { a: 'save', id: 'list002', fresh: true, w: ['olga'], ops: [set('aaaaaa', [{ s: 'y', by: 'danu' }])] }, a, NOW + 1000);
+    expect((await call(h, { a: 'pin', id: 'list001', on: true }, b)).status).toBe(200);
+    expect(await top(a)).toEqual([['list001', true], ['list002', false]]);
+    await call(h, { a: 'pin', id: 'list001', on: false }, a);
+    expect(await top(b)).toEqual([['list002', false], ['list001', false]]);
+    expect((await call(h, { a: 'pin', id: 'list002', on: true }, c)).error).toBe('gone'); // it does not exist for him
+    expect((await call(h, { a: 'del', id: 'list002' }, c)).error).toBe('gone');
+    expect((await call(h, { a: 'del', id: 'list002' }, b)).error).toBe('owner');
+    expect((await call(h, { a: 'del', id: 'list002' }, a)).status).toBe(200);
+    expect(await top(a)).toEqual([['list001', false]]);
+    expect((await call(h, { a: 'save', id: 'list002', ops: [set('bbbbbb', [{ s: 'z', by: 'olga' }])] }, b)).error).toBe('gone'); // late letters do not bring it back
   });
   it('a week later the list is gone', async () => {
     const h = makeLists(ENV, fetch, memoryStore());

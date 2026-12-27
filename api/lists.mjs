@@ -7,14 +7,17 @@
  * the browser of someone who may not see it. E-mails stay on the server: the page only gets short ids of people.
  * Nothing from a list is written to logs.
  *
- * Actions: "index" (lists of the week), "get", "save" (changes, see listcore), "subjects" (the AI marks e-mail subjects).
- * Settings: TEAM_NAMES="sveat=mail, olga=mail, …"; the database (see liststore); GEMINI_API_KEY for "subjects".
+ * Actions: "index" (lists of the week), "get", "save" (changes, see listcore), "pin" (on top for everybody who sees the
+ * list), "del" (only by the one who started it), "subjects" (the AI marks e-mail subjects).
+ * One person may be the admin of the site (LISTS_ADMIN, an id from TEAM_NAMES): reads hidden text and all lists, but
+ * cannot open them to others. The page tells everybody that there is an admin (`adm`), never who it is.
+ * Settings: LISTS_ADMIN; TEAM_NAMES="sveat=mail, olga=mail, …"; the database (see liststore); GEMINI_API_KEY for "subjects".
  */
 import { createHash } from 'node:crypto';
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
 import { geminiSubjects, GeminiError } from './_lib/gemini.mjs';
-import { applyOps, checkOps, checkWho, MAX_BLOCKS, needsAi, okId, openText, seesList, textOf, usualSubjects, viewFor, WEEK_MS } from './_lib/listcore.mjs';
+import { applyOps, checkOps, byHand, checkWho, MAX_BLOCKS, needsAi, okId, openText, seesList, textOf, viewFor, WEEK_MS } from './_lib/listcore.mjs';
 import { memoryStore, redisStore, storeEnv } from './_lib/liststore.mjs';
 
 export const TEAM = ['sveat', 'olga', 'damian', 'danu', 'augustin', 'ion', 'boris', 'timur'];
@@ -53,7 +56,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
   }
 
   /** Out of date or not for me: the same answer, so nobody learns that the list is there. */
-  const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now) => l.at + WEEK_MS > now && seesList(l, me);
+  const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now, /** @type {boolean} */ all) => l.at + WEEK_MS > now && seesList(l, me, all);
 
   return async function handler(/** @type {any} */ req, /** @type {any} */ res, now = Date.now()) {
     const cfg = authConfig(env);
@@ -79,20 +82,21 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
       return sendJson(res, big ? 413 : 400, { error: big ? 'size' : 'input' });
     }
     const a = body?.a;
-    const who = { me, team: TEAM, local };
-    const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], rev: l.rev, blocks: viewFor(l.blocks, me).map(({ mh: _mh, ...b }) => b) });
+    const admin = String(env.LISTS_ADMIN ?? '').trim().toLowerCase(), adm = TEAM.includes(admin), all = adm && me === admin;
+    const who = { me, team: TEAM, local, adm };
+    const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], rev: l.rev, blocks: viewFor(l.blocks, me, all).map(({ mh: _mh, ...b }) => b) });
 
     try {
       if (a === 'index') {
-        const lists = (await s.all(now)).filter((/** @type {any} */ l) => mine(l, me, now)).sort((/** @type {any} */ x, /** @type {any} */ y) => y.at - x.at);
+        const lists = (await s.all(now)).filter((/** @type {any} */ l) => mine(l, me, now, all)).sort((/** @type {any} */ x, /** @type {any} */ y) => Number(!!y.pin) - Number(!!x.pin) || y.at - x.at);
         return sendJson(res, 200, {
           ...who,
           lists: lists.map((/** @type {any} */ l) => {
-            const v = viewFor(l.blocks, me);
+            const v = viewFor(l.blocks, me, all);
             const first = v.find((b) => textOf(b.r).trim());
             const people = [...new Set([l.by, ...v.flatMap((b) => b.r.map((r) => r.by))])];
             const tasks = v.filter((b) => b.t === 'ck' && b.r.length);
-            return { id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], people, title: first ? textOf(first.r).trim().slice(0, 90) : '', left: tasks.filter((b) => !b.d).length, tasks: tasks.length };
+            return { id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], pin: !!l.pin, people, title: first ? textOf(first.r).trim().slice(0, 90) : '', left: tasks.filter((b) => !b.d).length, tasks: tasks.length };
           }),
         });
       }
@@ -101,7 +105,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
 
       if (a === 'get') {
         const l = await s.get(id);
-        if (!l || !mine(l, me, now)) return sendJson(res, 404, { error: 'gone' });
+        if (!l || !mine(l, me, now, all)) return sendJson(res, 404, { error: 'gone' });
         return sendJson(res, 200, body.rev === l.rev ? { ...who, same: true, rev: l.rev } : { ...who, list: shown(l) });
       }
 
@@ -111,10 +115,10 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
         if (!ops || to === null) return sendJson(res, 400, { error: 'input' });
         for (let i = 0; i < 6; i++) {
           const l = await s.get(id);
-          if (l ? !mine(l, me, now) : body.fresh !== true) return sendJson(res, 404, { error: 'gone' });
+          if (l ? !mine(l, me, now, all) : body.fresh !== true) return sendJson(res, 404, { error: 'gone' });
           const was = l ?? { id, at: now, by: me, rev: 0, blocks: [], gone: [] };
           if (to !== undefined && was.by !== me) return sendJson(res, 403, { error: 'owner' });
-          const next = applyOps(was.blocks, ops, me, now, { gone: was.gone });
+          const next = applyOps(was.blocks, ops, me, now, { gone: was.gone, all });
           // the marks of the AI belong to the text it read: a changed line is looked at again
           const blocks = next.blocks.map((b) => { if (!b.mh || b.mh === hash(openText(b))) return b; const { m: _m, mh: _mh, ...rest } = b; return rest; });
           const list = { ...was, ...(to === undefined ? {} : { w: to }), gone: next.gone, blocks, rev: was.rev + 1 };
@@ -124,14 +128,29 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
         return sendJson(res, 409, { error: 'busy' });
       }
 
+      if (a === 'pin' || a === 'del') {
+        for (let i = 0; i < 6; i++) {
+          const l = await s.get(id);
+          if (!l || !mine(l, me, now, all)) return sendJson(res, 404, { error: 'gone' });
+          if (a === 'del') {
+            if (l.by !== me) return sendJson(res, 403, { error: 'owner' });
+            await s.del(id);
+            return sendJson(res, 200, who);
+          }
+          const { pin: _pin, ...rest } = l;
+          if (await s.put({ ...rest, ...(body.on === true ? { pin: true } : {}), rev: l.rev + 1 }, l.rev, l.at + WEEK_MS)) return sendJson(res, 200, who);
+        }
+        return sendJson(res, 409, { error: 'busy' });
+      }
+
       if (a === 'subjects') {
         const ids = Array.isArray(body.blocks) ? body.blocks.filter(okId).slice(0, 12) : [];
         const l = await s.get(id);
-        if (!l || !mine(l, me, now)) return sendJson(res, 404, { error: 'gone' });
+        if (!l || !mine(l, me, now, all)) return sendJson(res, 404, { error: 'gone' });
         if (l.w) return sendJson(res, 200, { ...who, list: shown(l) }); // for chosen people only: like hidden text, not for the AI
         const ask = l.blocks.flatMap((/** @type {any} */ b) => {
           const text = openText(b);
-          return ids.includes(b.id) && needsAi(text) && b.mh !== hash(text) ? [{ id: b.id, text, h: hash(text) }] : [];
+          return ids.includes(b.id) && !byHand(b) && needsAi(text) && b.mh !== hash(text) ? [{ id: b.id, text, h: hash(text) }] : [];
         });
         if (!ask.length) return sendJson(res, 200, { ...who, list: shown(l) });
         if (!env.GEMINI_API_KEY) return sendJson(res, 503, { error: 'ai-off' });
@@ -144,7 +163,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
             ...cur, rev: cur.rev + 1,
             blocks: cur.blocks.map((/** @type {any} */ b) => {
               const n = ask.findIndex((/** @type {any} */ x) => x.id === b.id && x.h === hash(openText(b)));
-              return n < 0 ? b : { ...b, m: [...new Set([...usualSubjects(ask[n].text), ...found[n]])], mh: ask[n].h };
+              return n < 0 ? b : { ...b, m: [...new Set(found[n])], mh: ask[n].h };
             }),
           };
           if (await s.put(list, cur.rev, cur.at + WEEK_MS)) return sendJson(res, 200, { ...who, list: shown(list) });
@@ -154,7 +173,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
       return sendJson(res, 400, { error: 'action' });
     } catch (e) {
       const code = e instanceof GeminiError ? e.code : 'store';
-      console.warn(`[lists] ${['index', 'get', 'save', 'subjects'].includes(a) ? a : '?'} failed: ${code}`); // no text, no names
+      console.warn(`[lists] ${['index', 'get', 'save', 'pin', 'del', 'subjects'].includes(a) ? a : '?'} failed: ${code}`); // no text, no names
       return sendJson(res, code === 'busy' ? 429 : 502, { error: code });
     }
   };

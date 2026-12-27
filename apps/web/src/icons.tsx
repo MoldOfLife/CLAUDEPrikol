@@ -66,6 +66,8 @@ const P = {
   redText: '<path d="M6 16 12 4l6 12M8 12.5h8"/><path d="M5 20.5h14" stroke-width="3"/>',
   bullets: '<path d="M9.5 6h11M9.5 12h11M9.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.2"/>',
   tasks: '<rect x="3.5" y="4" width="6" height="6" rx="1.5"/><path d="m4 17 2 2 3.5-4M13 7h7.5M13 17h7.5"/>',
+  mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4.5 7.5 7.5 6 7.5-6"/>',
+  pushpin: '<path d="M9 4h6l-.8 6 3.3 3.5h-11L9.8 10zM12 13.5V20"/>',
   quote: '<path d="M5 5v14" stroke-width="2.6"/><path d="M10 8h10M10 12h10M10 16h6"/>',
   undo: '<path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3"/>',
   redo: '<path d="m16 5 4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h3"/>',

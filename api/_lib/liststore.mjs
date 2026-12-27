@@ -67,6 +67,7 @@ export function redisStore(at, secret, fetchImpl = fetch) {
     async put(/** @type {any} */ list, /** @type {number} */ was, /** @type {number} */ until) {
       return (await run(['EVAL', PUT, 2, key(list.id), INDEX, was, list.rev, box.lock(list.id, list), until, list.id])) === 1;
     },
+    async del(/** @type {string} */ id) { await run(['EVAL', "redis.call('ZREM',KEYS[2],ARGV[1]) return redis.call('DEL',KEYS[1])", 2, key(id), INDEX, id]); },
     async all(/** @type {number} */ now) {
       const o = (await run(['EVAL', ALL, 1, INDEX, now, 'list:v1:'])) ?? [];
       const out = [];
@@ -88,6 +89,7 @@ export function memoryStore() {
       m.set(list.id, { list: structuredClone(list), until });
       return true;
     },
+    async del(/** @type {string} */ id) { m.delete(id); },
     async all(/** @type {number} */ now) { live(now); return [...m.values()].map((v) => structuredClone(v.list)).sort((a, b) => b.at - a.at); },
   };
 }

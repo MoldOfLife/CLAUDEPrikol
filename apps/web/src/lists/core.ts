@@ -9,8 +9,7 @@ export interface Ch { c: string; f: string; by: string; w: string; o: string }
 export type Op = { k: 'set' | 'del'; id: string };
 
 export const diffOps = core.diffOps as (from: Block[], to: Block[]) => Op[];
-export const applyOps = core.applyOps as (b: Block[], ops: Op[], me: string, now: number, o?: { gone?: Run[]; trust?: boolean }) => { blocks: Block[] };
-export const viewFor = core.viewFor as (b: Block[], me: string) => Block[];
+export const applyOps = core.applyOps as (b: Block[], ops: Op[], me: string, now: number, o?: { gone?: Run[]; trust?: boolean; all?: boolean }) => { blocks: Block[] };
 export const toChars = core.toChars as (r: Run[]) => Ch[];
 export const toRuns = core.toRuns as (c: Ch[]) => Run[];
 export const textOf = core.textOf as (r: Run[]) => string;
@@ -18,5 +17,7 @@ export const match = core.match as (a: string, b: string) => number[];
 export const mayHide = core.mayHide as (x: { by: string; w?: string; o?: string }, me: string) => boolean;
 export const needsAi = core.needsAi as (text: string) => boolean;
 export const openText = core.openText as (b: Block) => string;
-export const subjectSpans = core.subjectSpans as (text: string, found?: string[]) => [number, number][];
+export const subjectSpans = core.subjectSpans as (text: string, found?: string[], runs?: Run[]) => [number, number][];
+export const byHand = core.byHand as (b: Block) => boolean;
+export const FLAGS = core.FLAGS as string;
 export const newId = () => { const a = crypto.getRandomValues(new Uint8Array(12)); return [...a].map((x) => (x % 36).toString(36)).join(''); };
