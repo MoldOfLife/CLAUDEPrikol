@@ -25,6 +25,7 @@ import { loadDoc, type LoadDoc } from './loadDoc';
 const LoadAsk = lazy(() => import('./LoadAsk').then((m) => ({ default: m.LoadAsk })));
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
+import { ShiftPop } from './ShiftPop';
 import { cityState, short } from './PlaceInput';
 import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
@@ -71,6 +72,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => { trip.set({ tz: tz.iana }); }, [tz.iana]);
 
   const [view, setView0] = useState<View>('trip');
+  const [shiftBtn, setShiftBtn] = useState<HTMLElement | null>(null); // the button its window grows from; null = closed
   // Saved and Settings open from the top; the trip comes back where it was left
   const bodyRef = useRef<HTMLDivElement>(null);
   const tripScroll = useRef(0);
@@ -455,7 +457,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
     say(t.filled, false, true);
   }
-  /** Next Load: the same reset as "New trip" (with Undo), then straight to the truck field. */
+  /** Next Load: the same reset as "New trip" (with Undo), then the cursor in the truck field, the only one on screen. */
   function nextLoad() {
     setView('trip');
     if (wide && !open) setOpen(true);
@@ -517,6 +519,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         </button>
       )}
 
+      {shiftBtn && <ShiftPop now={now} anchor={shiftBtn} onClose={() => setShiftBtn(null)} />}
       <aside ref={panelRef} className={`panel snap-${snap}`} aria-label="HOS ETA" hidden={wide && !open}>
         {!wide && (
           <div className="grip" {...sheet}>
@@ -531,12 +534,15 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         )}
         <header className="phead">
           <div className="brand">
-            <img src="/icon-64.png" alt="" width="28" height="28" />
+            <img src="/logo.png" alt="" width="54" height="37" />
             <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)}</span></div>
           </div>
           <nav className="headBtns" aria-label="HOS ETA">
-            <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}>
-              <Icon name="save" /><span>{t.saved}</span>{saved.length > 0 && <span className="count num">{saved.length}</span>}
+            <button className={`chipBtn ${shiftBtn ? 'on' : ''}`} onClick={(e) => setShiftBtn(e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!shiftBtn}>
+              <Icon name="team" /><span>{t.shift}</span></button>
+            <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}
+              title={t.saved} aria-label={saved.length ? `${t.saved}: ${saved.length}` : t.saved}>
+              <Icon name="save" />{saved.length > 0 && <span className="count num">{saved.length}</span>}
             </button>
             <button className={`iconBtn ${view === 'settings' ? 'on' : ''}`} onClick={() => setView(view === 'settings' ? 'trip' : 'settings')}
               aria-pressed={view === 'settings'} title={t.settings} aria-label={t.settings}><Icon name="settings" /></button>
