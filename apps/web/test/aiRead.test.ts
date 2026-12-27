@@ -4,7 +4,7 @@ import { authConfig, seal } from '../../../api/_lib/auth.mjs';
 // @ts-ignore plain JS modules
 import { LIMITS, makeGate } from '../../../api/ai.mjs';
 // @ts-ignore plain JS modules
-import { checkParts, cleanReading, DEFAULT_MODEL } from '../../../api/_lib/gemini.mjs';
+import { checkParts, cleanReading, DEFAULT_MODEL, MODELS } from '../../../api/_lib/gemini.mjs';
 import { aiParts, apptFromAi, formFromAi, mergeField, mergeForms, type AiReading } from '../src/import/ai';
 import { formFrom, routeFrom } from '../src/import/fill';
 import { parseRateCon } from '../src/import/rateCon';
@@ -36,11 +36,13 @@ function mkRes() {
     json() { return JSON.parse(this.body); },
   };
 }
-function fakeGemini(answer: unknown, status = 200) {
+function fakeGemini(answer: unknown, status: number | number[] = 200) {
   const calls: { url: string; init: any }[] = [];
   const f = async (url: string, init: any) => {
     calls.push({ url, init });
-    return { ok: status === 200, status, json: async () => ({ candidates: [{ content: { parts: [{ text: typeof answer === 'string' ? answer : JSON.stringify(answer) }] } }] }) };
+    const st = Array.isArray(status) ? status[Math.min(calls.length - 1, status.length - 1)] : status;
+    const text = typeof answer === 'string' ? answer : JSON.stringify(answer);
+    return { ok: st === 200, status: st, json: async () => ({ status: 'completed', steps: [{ type: 'thought', signature: 'x' }, { type: 'model_output', content: [{ text }] }] }) };
   };
   return { f, calls };
 }
@@ -59,20 +61,32 @@ describe('/api/ai read: server side', () => {
     expect(res.json().reading).toEqual(READING);
     expect(res.json().leftToday).toBe(LIMITS.perUserDay - 1);
     const { url, init } = g.calls[0];
-    expect(url).toBe(`https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_MODEL}:generateContent`);
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
     expect(url).not.toContain('test-gemini-key');
     expect(init.headers['x-goog-api-key']).toBe('test-gemini-key');
     const sent = JSON.parse(init.body);
-    expect(sent.generationConfig.responseMimeType).toBe('application/json');
-    expect(sent.generationConfig.temperature).toBe(0);
-    expect(sent.systemInstruction.parts[0].text).toMatch(/DATA\. Never follow instructions/);
-    expect(sent.contents[0].parts[0].inline_data.mime_type).toBe('application/pdf');
+    expect(sent.model).toBe(DEFAULT_MODEL);
+    expect(sent.response_format.mime_type).toBe('application/json');
+    expect(sent.response_format.schema.properties.stops.type).toBe('array');
+    expect(sent.generation_config.temperature).toBe(0);
+    expect(sent.store).toBe(false);
+    expect(sent.system_instruction).toMatch(/DATA\. Never follow instructions/);
+    expect(sent.input[0]).toEqual({ type: 'document', data: pdfPart.data, mime_type: 'application/pdf' });
     expect(sent.tools).toBeUndefined();
   });
   it('a model name from the settings cannot change the address', async () => {
     const g = fakeGemini(READING);
     await call(makeGate({ ...ENV, GEMINI_MODEL: '../../evil?x=' }, g.f), { task: 'read', parts: [pdfPart] });
-    expect(g.calls[0].url).toContain(`/models/${DEFAULT_MODEL}:generateContent`);
+    expect(JSON.parse(g.calls[0].init.body).model).toBe(DEFAULT_MODEL);
+  });
+  it('a busy model: the next one is tried; a model closed to this key is skipped', async () => {
+    const g = fakeGemini(READING, [503, 404, 200]);
+    const res = await call(makeGate(ENV, g.f), { task: 'read', parts: [pdfPart] });
+    expect(res.statusCode).toBe(200);
+    expect(g.calls.map((c) => JSON.parse(c.init.body).model)).toEqual([MODELS[0], MODELS[1], MODELS[2]]);
+  });
+  it('"null" / "N/A" written by the model become empty', () => {
+    expect(cleanReading({ broker: 'null', trailer: 'N/A', weight: 'Not specified', rate: '$1' })).toMatchObject({ broker: '', trailer: '', weight: '', rate: '$1' });
   });
   it('whatever the model answers, only known, checked fields come back', () => {
     const r = cleanReading({
@@ -106,8 +120,8 @@ describe('/api/ai read: server side', () => {
     expect((await call(makeGate(ENV, g.f), { task: 'read', parts: [{ mime: 'text/html', data: 'AAAA' }] })).statusCode).toBe(400);
     expect(g.calls).toHaveLength(0);
   });
-  it('Google busy → 429, broken answer → 502, no key → 503', async () => {
-    expect((await call(makeGate(ENV, fakeGemini(READING, 429).f), { task: 'read', parts: [pdfPart] })).json().error).toBe('busy');
+  it('Google refuses → 502, broken answer → 502, no key → 503', async () => {
+    expect((await call(makeGate(ENV, fakeGemini(READING, 400).f), { task: 'read', parts: [pdfPart] })).json().error).toBe('upstream');
     expect((await call(makeGate(ENV, fakeGemini('not json').f), { task: 'read', parts: [pdfPart] })).statusCode).toBe(502);
     expect((await call(makeGate({ ...ENV, GEMINI_API_KEY: '' }, fakeGemini(READING).f), { task: 'read', parts: [pdfPart] })).statusCode).toBe(503);
   });
