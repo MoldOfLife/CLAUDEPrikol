@@ -21,6 +21,22 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.4 var(--font);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;overscroll-behavior:none}
 #root{height:100%}
+
+/* ---- the menu: two big buttons on black; the calculator waits behind the other pages with everything typed in it ---- */
+.pg{height:100%;animation:pageIn .5s var(--easeOut) both}
+.pg.off{position:fixed;inset:0;visibility:hidden;pointer-events:none;animation:none}
+.home{height:100%;display:grid;place-items:center;background:#000;padding:24px}
+.homeNav{--w:clamp(280px,46vw,1000px);width:var(--w);max-width:100%;display:grid;gap:calc(var(--w)*.06)}
+.homeBtn{position:relative;height:calc(var(--w)*.215);display:grid;place-items:center;border:calc(var(--w)*.006) solid #fff;border-radius:calc(var(--w)*.062);color:#fff;font-size:calc(var(--w)*.095);font-weight:650;letter-spacing:-.01em;text-decoration:none;transition:transform .35s var(--easeOut),background-color .2s,color .2s,box-shadow .35s;animation:homeIn .7s var(--easeOut) both}
+.homeBtn+.homeBtn{animation-delay:.09s}
+.homeBtn.red{background:#EC0000;border-color:#EC0000}
+.homeBtn .ic{position:absolute;right:calc(var(--w)*.045);width:calc(var(--w)*.085);height:calc(var(--w)*.085);transition:transform .35s var(--easeOut)}
+.homeBtn:hover{transform:scale(1.025);background:#fff;color:#000}
+.homeBtn.red:hover{background:#FF1414;border-color:#FF1414;color:#fff;box-shadow:0 18px 70px rgba(236,0,0,.4)}
+.homeBtn:hover .ic{transform:translateX(18%)}
+.homeBtn:active{transform:scale(.985)}
+@keyframes homeIn{from{opacity:0;transform:translateY(28px) scale(.96)}}
+@keyframes pageIn{from{opacity:0;transform:translateY(14px)}}
 .num{font-variant-numeric:tabular-nums}
 .muted{color:var(--text2)}
 .small{font-size:13px}
@@ -90,7 +106,9 @@ button.big{min-height:52px;font-size:16px;width:100%}
 .phead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 12px 10px 16px;border-bottom:1px solid var(--border)}
 .shell.narrow .phead{padding-top:4px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
-.brand img{border-radius:7px;flex:none}
+.brand img{border-radius:7px;flex:none;display:block}
+.brandBtn{flex:none;min-height:0;padding:0;border:0;border-radius:7px;background:none}
+.brandBtn:hover{background:none;transform:scale(1.06)}
 .brand div{display:flex;flex-direction:column;line-height:1.15;min-width:0;overflow:hidden}
 .brand b,.brand span{white-space:nowrap}
 .brand b{font-size:15px}

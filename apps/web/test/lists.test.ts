@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+// @ts-ignore plain JS modules
+import { authConfig, seal } from '../../../api/_lib/auth.mjs';
+// @ts-ignore plain JS modules
+import { applyOps, checkOps, diffOps, match, mergeRuns, needsAi, openText, subjectSpans, textOf, toChars, toRuns, viewFor, WEEK_MS } from '../../../api/_lib/listcore.mjs';
+// @ts-ignore plain JS modules
+import { memoryStore, redisStore, sealer, storeEnv } from '../../../api/_lib/liststore.mjs';
+// @ts-ignore plain JS modules
+import { makeLists, personOf } from '../../../api/lists.mjs';
+// @ts-ignore plain JS modules
+import { cleanSubjects } from '../../../api/_lib/gemini.mjs';
+
+type R = { s: string; f?: string; by: string; w?: string; o?: string };
+const no = () => false;
+const line = (id: string, r: R[], t = 'p') => ({ id, t, r, at: 1 });
+const SUBJ = 'Load 70000001 // Order S100001 // Truck 400001 Doe, John Paul // Load Status Update';
+
+describe('who wrote what', () => {
+  it('Augustin adds to the line of Danu: both names stay', () => {
+    const a: R[] = [{ s: 'Следить за лоудом 1', by: 'danu' }];
+    const b: R[] = [...a, { s: ' и за лоудом 2', by: 'augustin' }];
+    expect(mergeRuns(a, a, b, 'augustin', no)).toEqual(b);
+    // the page cannot write in another name
+    expect(mergeRuns(a, a, [...a, { s: ' x', by: 'olga' }], 'augustin', no)[1].by).toBe('augustin');
+  });
+  it('two people change one line at the same moment: nothing is lost', () => {
+    const base: R[] = [{ s: 'позвонить водителю', by: 'danu' }];
+    const cur = mergeRuns(base, base, [{ s: 'срочно ', by: 'olga' }, ...base], 'olga', no);
+    const both = mergeRuns(cur, base, [...base, { s: ' в 06:30', by: 'ion' }], 'ion', no);
+    expect(both).toEqual([{ s: 'срочно ', by: 'olga' }, { s: 'позвонить водителю', by: 'danu' }, { s: ' в 06:30', by: 'ion' }]);
+  });
+  it('a line cut in two and Undo keep the writer', () => {
+    const l = [line('aaaaaa', [{ s: 'раз два', by: 'danu' }])];
+    const cut = [line('aaaaaa', [{ s: 'раз', by: 'danu' }]), line('bbbbbb', [{ s: ' два', by: 'danu' }])];
+    const r = applyOps(l, diffOps(l, cut), 'ion', 5);
+    expect(r.blocks.map((b: any) => b.r[0].by)).toEqual(['danu', 'danu']);
+    const gone = applyOps(r.blocks, diffOps(r.blocks, r.blocks.slice(0, 1)), 'ion', 6, { gone: r.gone });
+    const back = applyOps(gone.blocks, diffOps(gone.blocks, r.blocks), 'ion', 7, { gone: gone.gone });
+    expect(back.blocks[1].r).toEqual([{ s: ' два', by: 'danu' }]);
+  });
+  it('random edits of three people at once end the same for everyone and lose no new letter', () => {
+    let seed = 7; const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (let k = 0; k < 300; k++) {
+      const base: R[] = [{ s: 'abcdefghij'.slice(0, 1 + rnd(10)), by: 'danu' }];
+      let cur = base;
+      ['olga', 'ion', 'timur'].forEach((me, n) => {
+        const mark = 'XYZ'[n], c = toChars(base), at = rnd(c.length + 1);
+        if (rnd(2) && c.length > 1) c.splice(rnd(c.length), 1);
+        c.splice(Math.min(at, c.length), 0, { c: mark, f: '', by: me, w: '', o: '' });
+        cur = mergeRuns(cur, base, toRuns(c), me, no);
+      });
+      for (const [m, me] of [['X', 'olga'], ['Y', 'ion'], ['Z', 'timur']]) expect(cur.some((r: R) => r.by === me && r.s.includes(m))).toBe(true);
+      expect([...textOf(cur)].filter((c) => c >= 'a').join('')).toBe([...textOf(cur)].filter((c) => c >= 'a').sort().join(''));
+    }
+  });
+  it('an emoji is never cut in half', () => {
+    const m = mergeRuns([{ s: '😀', by: 'danu' }], [{ s: '😀', by: 'danu' }], [{ s: '😃', by: 'ion' }], 'ion', no);
+    for (const r of m) expect(r.s.isWellFormed?.() ?? true).toBe(true);
+    expect(match('abc', 'abXc')).toEqual([0, 1, -1, 2]);
+  });
+});
+
+describe('hidden text', () => {
+  const secret: R = { s: 'тайна', by: 'danu', w: 'olga', o: 'danu' };
+  const list = [line('aaaaaa', [{ s: 'видно ', by: 'danu' }, secret, { s: ' всем', by: 'danu' }]), line('bbbbbb', [secret])];
+  it('is not in the answer for others, not even as an empty line', () => {
+    expect(JSON.stringify(viewFor(list, 'ion'))).not.toMatch(/тайна|olga/);
+    expect(viewFor(list, 'ion')).toHaveLength(1);
+    expect(viewFor(list, 'olga')).toHaveLength(2);
+  });
+  it('stays when someone who does not see it edits or deletes the line', () => {
+    const v = viewFor(list, 'ion');
+    const edited = [line('aaaaaa', [{ s: 'видно теперь всем', by: 'danu' }])];
+    expect(textOf(applyOps(list, diffOps(v, edited), 'ion', 2).blocks[0].r)).toContain('тайна');
+    const gone = applyOps(list, diffOps(v, []), 'ion', 2).blocks;
+    expect(gone[0].r).toEqual([secret]);
+    expect(gone[1].r).toEqual([secret]);
+  });
+  it('is opened only by its writer or the one who hid it', () => {
+    const open = [list[0], line('bbbbbb', [{ s: 'тайна', by: 'danu' }])];
+    expect(applyOps(list, diffOps(list, open), 'olga', 2).blocks[1].r[0].w).toBe('olga');
+    expect(applyOps(list, diffOps(list, open), 'danu', 2).blocks[1].r[0].w).toBeUndefined();
+  });
+  it('a request cannot reach it by guessing', () => {
+    const ops = checkOps([{ k: 'set', id: 'cccccc', after: null, t: 'p', base: null, runs: [{ s: 'тайна', by: 'danu', w: 'olga', o: 'danu' }] }], ['olga', 'danu', 'ion'], 'ion');
+    const r = applyOps(list, ops, 'ion', 2).blocks[0].r[0];
+    expect([r.by, r.o]).toEqual(['ion', 'ion']); // his own text, no sign that it matched something
+  });
+  it('never goes to the AI', () => {
+    expect(openText(list[0])).toBe('видно  всем');
+  });
+});
+
+describe('e-mail subjects', () => {
+  const cut = (s: string, f?: string[]) => subjectSpans(s, f).map(([a, b]: number[]) => s.slice(a, b));
+  it('the usual one is found at once, without the words around it', () => {
+    expect(cut(`следить за ${SUBJ} до 9 утра`)).toEqual([SUBJ]);
+    expect(cut(`${SUBJ} и ${SUBJ.replace('70000001', '70000002')}`)).toHaveLength(2);
+    expect(needsAi(`следить за ${SUBJ} до 9 утра`)).toBe(false);
+  });
+  it('others go to the AI, plain notes do not', () => {
+    expect(needsAi('Load 70000001 // Order S100001 // Delivery appointment проверить')).toBe(true);
+    expect(needsAi('позвонить водителю в 06:30')).toBe(false);
+    expect(needsAi('телефон 3125550172 звонить ночью')).toBe(false);
+    const s = 'Load 70000001 // Order S100001 // POD needed проверить';
+    expect(cut(s)).toEqual(['Load 70000001 // Order S100001 // POD needed']);
+    expect(cut(s, [])).toHaveLength(1); // the AI overlooked it: the rule still marks it
+    expect(cut(s, ['Load 70000001 // Order S100001 // POD needed'])).toHaveLength(1);
+  });
+  it('the AI answer counts only if it stands in the note letter for letter', () => {
+    expect(cleanSubjects({ found: [{ note: 0, subject: 'PO 88121 - Dallas' }, { note: 0, subject: 'PO 99999 - Dallas' }, { note: 7, subject: 'PO 88121 - Dallas' }] }, ['x PO 88121 - Dallas y'])).toEqual([['PO 88121 - Dallas']]);
+  });
+});
+
+describe('/api/lists', () => {
+  const ORIGIN = 'https://hos.example.com', NOW = 1_800_000_000_000;
+  const ENV: Record<string, string> = {
+    GOOGLE_CLIENT_ID: 'c', GOOGLE_CLIENT_SECRET: 's', AUTH_SECRET: 'x'.repeat(40), AUTH_ORIGIN: ORIGIN, GEMINI_API_KEY: 'k',
+    ALLOWED_EMAILS: 'a@example.com,b@example.com,c@example.com', TEAM_NAMES: 'danu=a@example.com, Olga = B@example.com',
+  };
+  const hdr = (mail: string) => ({ 'sec-fetch-site': 'same-origin', origin: ORIGIN, 'content-type': 'application/json', cookie: `__Host-hos_s=${seal({ e: mail, x: NOW + 1e10 }, authConfig(ENV).secret)}` });
+  const call = async (h: any, body: any, headers: any, now = NOW, method = 'POST') => {
+    const res = { statusCode: 0, body: '', setHeader() {}, end(b?: string) { this.body = b ?? ''; } };
+    await h({ method, headers, body, socket: {} }, res, now);
+    return { status: res.statusCode, ...JSON.parse(res.body || '{}') };
+  };
+  const set = (id: string, runs: R[]) => ({ k: 'set', id, after: null, t: 'p', base: null, runs });
+
+  it('the door: method, origin, sign-in, settings', async () => {
+    const h = makeLists(ENV, fetch, memoryStore());
+    expect((await call(h, {}, hdr('a@example.com'), NOW, 'GET')).status).toBe(405);
+    expect((await call(h, { a: 'index' }, { ...hdr('a@example.com'), 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await call(h, { a: 'index' }, { ...hdr('a@example.com'), cookie: '' })).status).toBe(401);
+    expect((await call(h, { a: 'index' }, hdr('z@example.com'))).status).toBe(401);
+    expect((await call(makeLists(ENV), { a: 'index' }, hdr('a@example.com'))).error).toBe('store-off');
+    // on Vercel nobody can say who they are by a header
+    expect((await call(makeLists({ LISTS_LOCAL: '1', ...ENV }, fetch, memoryStore()), { a: 'index' }, { ...hdr('a@example.com'), cookie: '', 'x-local-person': 'olga' })).status).toBe(401);
+    expect((await call(makeLists({}, fetch, memoryStore()), { a: 'index' }, { 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' })).status).toBe(503);
+    expect(personOf('c@example.com', ENV.TEAM_NAMES)).toBe('x:c');
+  });
+  it('Danu writes, Olga sees the hidden line, the third one does not; no e-mail leaves the server', async () => {
+    const h = makeLists(ENV, fetch, memoryStore());
+    const r = await call(h, { a: 'save', id: 'list001', fresh: true, ops: [set('aaaaaa', [{ s: 'всем', by: 'danu' }]), { ...set('bbbbbb', [{ s: 'ей', by: 'danu', w: 'olga' }]), after: 'aaaaaa' }] }, hdr('a@example.com'));
+    expect([r.status, r.me, r.list.by, r.list.blocks.length]).toEqual([200, 'danu', 'danu', 2]);
+    expect((await call(h, { a: 'get', id: 'list001' }, hdr('b@example.com'))).list.blocks).toHaveLength(2);
+    const third = await call(h, { a: 'get', id: 'list001' }, hdr('c@example.com'));
+    expect(third.list.blocks.map((b: any) => b.r[0].s)).toEqual(['всем']);
+    expect(JSON.stringify(third)).not.toMatch(/example\.com|"ей"/);
+    expect((await call(h, { a: 'get', id: 'list001', rev: 1 }, hdr('b@example.com'))).same).toBe(true);
+    expect((await call(h, { a: 'index' }, hdr('c@example.com'))).lists[0]).toMatchObject({ title: 'всем', people: ['danu'] });
+  });
+  it('a week later the list is gone', async () => {
+    const h = makeLists(ENV, fetch, memoryStore());
+    await call(h, { a: 'save', id: 'list001', fresh: true, ops: [set('aaaaaa', [{ s: 'x', by: 'danu' }])] }, hdr('a@example.com'));
+    expect((await call(h, { a: 'index' }, hdr('a@example.com'), NOW + WEEK_MS - 1)).lists).toHaveLength(1);
+    expect((await call(h, { a: 'index' }, hdr('a@example.com'), NOW + WEEK_MS + 1)).lists).toHaveLength(0);
+    expect((await call(h, { a: 'save', id: 'list001', ops: [] }, hdr('a@example.com'), NOW + WEEK_MS + 1)).status).toBe(404);
+  });
+  it('saves at the same moment both count', async () => {
+    const h = makeLists(ENV, fetch, memoryStore());
+    await call(h, { a: 'save', id: 'list001', fresh: true, ops: [set('aaaaaa', [{ s: 'x', by: 'danu' }])] }, hdr('a@example.com'));
+    await Promise.all(['bbbbbb', 'cccccc', 'dddddd'].map((id, i) => call(h, { a: 'save', id: 'list001', ops: [set(id, [{ s: id, by: 'danu' }])] }, hdr(['a', 'b', 'c'][i] + '@example.com'))));
+    expect((await call(h, { a: 'get', id: 'list001' }, hdr('a@example.com'))).list.blocks).toHaveLength(4);
+  });
+  it('the AI gets only open lines it is needed for, and its marks reach everyone', async () => {
+    const sent: string[] = [];
+    const ai = (async (_u: string, init: any) => { sent.push(init.body); return new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ found: [{ note: 0, subject: 'PO 88121 - Dallas - POD' }] }) }] }] })); }) as any;
+    const h = makeLists(ENV, ai, memoryStore());
+    const ops = [set('aaaaaa', [{ s: 'смотри PO 88121 - Dallas - POD до утра', by: 'danu' }]), set('bbbbbb', [{ s: 'тайный PO 77777 - X', by: 'danu', w: 'olga' }]), set('cccccc', [{ s: SUBJ, by: 'danu' }])];
+    await call(h, { a: 'save', id: 'list001', fresh: true, ops }, hdr('a@example.com'));
+    const r = await call(h, { a: 'subjects', id: 'list001', blocks: ['aaaaaa', 'bbbbbb', 'cccccc'] }, hdr('a@example.com'));
+    expect(r.list.blocks.find((b: any) => b.id === 'aaaaaa').m).toEqual(['PO 88121 - Dallas - POD']);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toMatch(/77777|70000001/);
+    await call(h, { a: 'subjects', id: 'list001', blocks: ['aaaaaa'] }, hdr('b@example.com'));
+    expect(sent).toHaveLength(1); // the same line is not asked twice
+  });
+  it('the database holds nothing readable', async () => {
+    const seen: string[] = [];
+    const f = (async (_u: string, init: any) => { seen.push(init.body); return new Response(JSON.stringify({ result: 1 })); }) as any;
+    const st = redisStore({ url: 'https://db.example.com', token: 't' }, 'x'.repeat(40), f);
+    expect(await st.put({ id: 'list001', rev: 1, blocks: [line('aaaaaa', [{ s: SUBJ, by: 'danu' }])] }, 0, 5)).toBe(true);
+    expect(seen[0]).not.toMatch(/70000001|Doe|danu/);
+    const box = sealer('x'.repeat(40)), l = box.lock('list001', { a: 1 });
+    expect([box.open('list001', l), box.open('list002', l), sealer('y'.repeat(40)).open('list001', l)]).toEqual([{ a: 1 }, null, null]);
+    expect(storeEnv({ KV_REST_API_URL: 'http://x.com', KV_REST_API_TOKEN: 't' })).toBeNull();
+  });
+});

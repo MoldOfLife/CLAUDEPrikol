@@ -57,6 +57,18 @@ const P = {
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.01"/>',
   shower: '<path d="M5 20V7a3 3 0 0 1 6 0M8.5 9.5h6"/><path d="M11 13v.01M14 13v.01M17 13v.01M12.5 16v.01M15.5 16v.01"/>',
   offline: '<path d="M3 3l18 18"/><path d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4.5-2.5M19 13a10 10 0 0 0-3-2M2 9.5a15 15 0 0 1 4-2.5M22 9.5A15 15 0 0 0 10.5 6"/><path d="M12 20v.01"/>',
+  h1: '<path d="M4 5v14M13 5v14M4 12h9M17 10.5 20 9v10"/>',
+  h2: '<path d="M3.5 5v14M12 5v14M3.5 12H12M16 11.5a2.4 2.4 0 1 1 4.3 1.5L16 19h5"/>',
+  bold: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" stroke-width="2.6"/>',
+  italic: '<path d="M11 5h7M6 19h7M14.5 5l-5 14"/>',
+  strike: '<path d="M4 12h16M16.5 8A3.6 3.6 0 0 0 13 5h-2a3.5 3.5 0 0 0-2.8 5.5M7.5 16a3.6 3.6 0 0 0 3.5 3h2a3.5 3.5 0 0 0 3.2-5"/>',
+  marker: '<path d="m9 14 7.5-8.5 3.5 3L12.5 17zM9 14l-2.5 4.5L12.5 17M4 21h16"/>',
+  redText: '<path d="M6 16 12 4l6 12M8 12.5h8"/><path d="M5 20.5h14" stroke-width="3"/>',
+  bullets: '<path d="M9.5 6h11M9.5 12h11M9.5 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.2"/>',
+  tasks: '<rect x="3.5" y="4" width="6" height="6" rx="1.5"/><path d="m4 17 2 2 3.5-4M13 7h7.5M13 17h7.5"/>',
+  quote: '<path d="M5 5v14" stroke-width="2.6"/><path d="M10 8h10M10 12h10M10 16h6"/>',
+  undo: '<path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3"/>',
+  redo: '<path d="m16 5 4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h3"/>',
   route: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h7.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7H16"/>',
 } as const;
 

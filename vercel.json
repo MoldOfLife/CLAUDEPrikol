@@ -53,6 +53,9 @@
   "functions": {
     "api/ai.mjs": {
       "maxDuration": 60
+    },
+    "api/lists.mjs": {
+      "maxDuration": 60
     }
   }
 }
