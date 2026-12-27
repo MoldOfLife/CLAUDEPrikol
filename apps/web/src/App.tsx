@@ -35,6 +35,7 @@ import type { ImportInput } from './Importer';
 import type { LoadInfo } from './trip';
 import type { RouteStop } from './share';
 import { isField, pasteAction } from './import/paste';
+import { go, onPage } from './page';
 import { useTripEffects } from './tripEffects';
 import { signOut, takeAuthResult, useAccount } from './account';
 
@@ -157,6 +158,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (!onPage('calc')) return; // hidden behind the lists: the paste is theirs
       // another window is open (save, broker, settings): its fields get the paste as usual
       if (document.querySelector('.overlay:not(.imp)')) return;
       const a = pasteAction(e.clipboardData, isField(e.target));
@@ -166,14 +168,14 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     };
     const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
     let depth = 0;
-    const onEnter = (e: DragEvent) => { if (hasFiles(e)) { depth++; setDragging(true); } };
+    const onEnter = (e: DragEvent) => { if (hasFiles(e) && onPage('calc')) { depth++; setDragging(true); } };
     const onLeave = (e: DragEvent) => { if (hasFiles(e) && --depth <= 0) { depth = 0; setDragging(false); } };
     const onOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
     const onDrop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault(); depth = 0; setDragging(false);
       const files = Array.from(e.dataTransfer!.files);
-      if (files.length) openImport(files);
+      if (files.length && onPage('calc')) openImport(files);
     };
     window.addEventListener('paste', onPaste);
     window.addEventListener('dragenter', onEnter); window.addEventListener('dragleave', onLeave);
@@ -373,7 +375,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || !onPage('calc')) return;
       const a = keyAction(e, { inField: isField(e.target), dialogOpen: !!document.querySelector('.overlay') });
       if (!a) return;
       e.preventDefault();
@@ -534,7 +536,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         )}
         <header className="phead">
           <div className="brand">
-            <img src="/logo.png" alt="" width="54" height="37" />
+            <button className="brandBtn" onClick={() => go('home')} title={t.mainMenu} aria-label={t.mainMenu}><img src="/logo.png" alt="" width="54" height="37" /></button>
             <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)}</span></div>
           </div>
           <nav className="headBtns" aria-label="HOS ETA">

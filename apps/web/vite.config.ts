@@ -9,6 +9,8 @@ import censusHandler from '../../api/census.mjs';
 import routeHandler from '../../api/route.mjs';
 // @ts-ignore plain JS module shared with the Vercel function
 import aiHandler from '../../api/ai.mjs';
+// @ts-ignore plain JS module shared with the Vercel function
+import listsHandler from '../../api/lists.mjs';
 // @ts-ignore plain JS module shared with the Vercel functions
 import { authRoute } from '../../api/_lib/auth.mjs';
 // @ts-ignore plain JS module shared with /middleware.ts
@@ -38,8 +40,14 @@ function localApi(): Plugin {
       req.url = '/api/ai' + (req.url ?? '');
       void aiHandler(req, res);
     });
+    server.middlewares.use('/api/lists', (req, res) => {
+      req.url = '/api/lists' + (req.url ?? '');
+      void listsHandler(req, res);
+    });
   };
-  return { name: 'local-api', configureServer: mount, configurePreviewServer: mount };
+  // the shared lists without a sign-in and a database, only on the servers of this computer (never set on Vercel)
+  const local = (server: Parameters<typeof mount>[0]) => { process.env.LISTS_LOCAL = '1'; mount(server); };
+  return { name: 'local-api', configureServer: local, configurePreviewServer: local };
 }
 
 /**
@@ -87,7 +95,7 @@ const { 'Content-Security-Policy': _csp, ...devHeaders } = SECURITY_HEADERS as R
 
 // Server-only settings for /api on the local servers (never VITE_*, never sent to the page).
 const serverEnv = loadEnv('production', fileURLToPath(new URL('../..', import.meta.url)), '');
-for (const k of ['HERE_API_KEY', 'VALHALLA_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AUTH_SECRET', 'AUTH_ORIGIN', 'ALLOWED_EMAILS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'SITE_PRIVATE']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
+for (const k of ['HERE_API_KEY', 'VALHALLA_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AUTH_SECRET', 'AUTH_ORIGIN', 'ALLOWED_EMAILS', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'SITE_PRIVATE', 'TEAM_NAMES', 'KV_REST_API_URL', 'KV_REST_API_TOKEN']) if (serverEnv[k] && !process.env[k]) process.env[k] = serverEnv[k];
 
 export default defineConfig({
   plugins: [react(), localApi(), ocrFiles()],
