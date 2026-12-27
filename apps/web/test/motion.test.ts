@@ -22,7 +22,7 @@ describe('motion', () => {
   });
 
   it('windows close through the animation, not at once', () => {
-    for (const f of ['Broker.tsx', 'Importer.tsx', 'App.tsx']) expect(src(f)).toMatch(/useClosing\(/);
+    for (const f of ['Broker.tsx', 'Importer.tsx', 'App.tsx', 'ShiftPop.tsx']) expect(src(f)).toMatch(/useClosing\(/);
     expect(css).toMatch(/\.overlay\.closing\{/);
   });
 

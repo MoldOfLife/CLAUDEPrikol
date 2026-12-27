@@ -751,33 +751,45 @@ details[open]::details-content{block-size:auto;opacity:1}
 .tripView[hidden]{display:none}
 input[type=checkbox]{accent-color:var(--accent)}
 
-/* ---- the after-hours shifts: one line from 00:00 to 00:00 for every person ---- */
-.shNow{display:flex;flex-direction:column;gap:3px;background:var(--field);border:1px solid var(--border);border-radius:var(--r2);padding:12px 14px}
-.shNow b{font-size:19px;line-height:1.3}
-.shDays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:4px}
-.shDays button{position:relative;padding:0;min-height:44px;font-size:14px;font-weight:600;color:var(--text2);background:var(--field)}
+/* ---- the after-hours shifts: a small window that grows out of its button like an iOS menu ---- */
+.shOver{--pop:.5s cubic-bezier(.22,1.12,.36,1);--glide:.42s cubic-bezier(.32,.72,0,1);display:block;background:rgba(0,0,0,.45)}
+@supports (transition-timing-function:linear(0,1)){.shOver{--pop:.56s linear(0,0.055,0.181,0.333,0.485,0.621,0.735,0.825,0.893,0.941,0.974,0.995,1.007,1.013,1.015,1.015,1.013,1.011,1.008,1.006,1.004,1.003,1.002,1.001,1);--glide:.42s linear(0,.095,.276,.459,.612,.73,.816,.877,.919,.948,.967,.979,.988,.993,.996,.999,1)}}
+.shWin{position:absolute;width:min(352px,calc(100vw - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:hidden auto;display:flex;flex-direction:column;gap:10px;padding:12px 14px 8px;background:var(--panel);border:1px solid var(--border2);border-radius:22px;box-shadow:0 24px 60px rgba(0,0,0,.6),0 2px 10px rgba(0,0,0,.4);outline:0;will-change:transform;animation:shPop var(--pop) both,fade .09s ease-out both}
+.overlay.closing .shWin{animation:shBack .22s cubic-bezier(.4,0,.8,.4) forwards}
+@keyframes shPop{from{transform:scale(.16)}}
+@keyframes shBack{to{transform:scale(.2);opacity:0}}
+.shHead{display:flex;align-items:center;gap:8px}
+.shHead h2{font-size:17px;flex:1}
+.shHead .iconBtn{margin-right:-6px}
+.shNow{display:flex;flex-direction:column;gap:2px;background:var(--field);border-radius:14px;padding:9px 12px 10px}
+.shNow b{font-size:17px;line-height:1.3}
+.shDays{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--field);border-radius:14px;padding:3px}
+.shDays button{position:relative;padding:0;min-height:40px;font-size:14px;font-weight:600;color:var(--text2);background:transparent;border-color:transparent;border-radius:11px;transition:color .2s}
 .shDays button:hover{color:var(--text)}
-.shDays button.on{background:var(--accent);border-color:var(--accent);color:var(--onAccent)}
-.shDays button[aria-current]::after{content:"";position:absolute;bottom:5px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor}
-.shLine{padding-top:4px}
-.shAxis{display:flex;justify-content:space-between;font-size:12px;color:var(--text2);height:18px}
+.shDays button.on{color:var(--onAccent)}
+.shDays button[aria-current]::after{content:"";position:absolute;bottom:4px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor}
+.shPill{position:absolute;z-index:-1;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/7);border-radius:11px;background:var(--accent);transform:translateX(calc(var(--d)*100%));transition:transform var(--glide)}
+.shAxis{display:flex;justify-content:space-between;font-size:11.5px;color:var(--text2);height:16px}
 .shAxis span{width:0;display:flex;justify-content:center}
 .shAxis span:first-child{justify-content:flex-start}
 .shAxis span:last-child{justify-content:flex-end}
-.shLine ul{list-style:none;margin:0;padding:0}
-.shLine li{padding:9px 0;animation:rise var(--dur3) var(--easeOut) both}
-.shLine li>div:first-child{display:flex;align-items:center;gap:8px;margin-bottom:7px}
-.shLine li b{font-size:15px}
-.shLine li i{font-style:normal;font-size:11.5px;font-weight:700;line-height:18px;padding:0 7px;border-radius:99px;background:var(--accent);color:var(--onAccent)}
-.shLine li .num{margin-left:auto;font-size:13px;color:var(--text2);white-space:nowrap}
-.shTrack{position:relative;height:10px;border-radius:99px;background:var(--field2)}
-.shTrack span{position:absolute;top:0;bottom:0;border-radius:99px;background:var(--accentHi);transform-origin:left;animation:shGrow .42s var(--sheetEase) both}
+.shLine ul{list-style:none;margin:0;padding:0;height:246px}
+.shLine li{height:41px;padding-top:5px;transition:opacity .22s}
+.shLine li.gone{opacity:0}
+.shLine li>div:first-child{display:flex;align-items:center;gap:7px;height:20px;margin-bottom:5px;animation:shText .32s var(--easeOut) calc(var(--i)*22ms) both}
+.shLine li b{font-size:14.5px}
+.shLine li i{font-style:normal;font-size:11px;font-weight:700;line-height:16px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--onAccent)}
+.shLine li .num{margin-left:auto;font-size:12.5px;color:var(--text2);white-space:nowrap}
+/* one bar per line: on another day it glides to its new hours, the lines one after another */
+.shTrack{position:relative;height:8px;border-radius:99px;background:var(--field2)}
+.shTrack span{position:absolute;top:0;bottom:0;border-radius:99px;background:var(--accentHi);transform-origin:left;transition:left var(--glide),width var(--glide),background-color .25s;transition-delay:calc(var(--i)*22ms);animation:shGrow var(--glide) calc(90ms + var(--i)*30ms) both}
 .shLine .live .shTrack span{background:var(--accent)}
 .shLine .past b{color:var(--text2)}
 .shLine .past .shTrack span,.shLine .desk .shTrack span{background:var(--border2)}
 .shLine .desk b{color:var(--text2);font-weight:600}
 .shLine .desk.live .shTrack span{background:var(--text3)}
 /* the time now: a thin mark on every line, dark around it so that it shows on a white bar too */
-.shTrack em{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;border-radius:2px;background:var(--text);box-shadow:0 0 0 2px var(--panel)}
+.shTrack em{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:2px;background:var(--text);box-shadow:0 0 0 2px var(--panel);animation:fade .3s ease-out both}
 @keyframes shGrow{from{transform:scaleX(0)}}
+@keyframes shText{from{opacity:0;transform:translateY(5px)}}
 @media (max-width:350px){.phead .chipBtn{padding:0 8px}.phead .iconBtn{width:34px}.brand{gap:7px}}

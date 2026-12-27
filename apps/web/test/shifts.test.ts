@@ -52,7 +52,7 @@ describe('the after-hours schedule', () => {
   });
 
   it('no surnames and no e-mails in the page', () => {
-    const src = readFileSync(new URL('../src/shifts.ts', import.meta.url), 'utf8') + readFileSync(new URL('../src/ShiftView.tsx', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/shifts.ts', import.meta.url), 'utf8') + readFileSync(new URL('../src/ShiftPop.tsx', import.meta.url), 'utf8');
     expect(src).not.toMatch(/@\w+\.\w+/);
   });
 });

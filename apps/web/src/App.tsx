@@ -25,7 +25,7 @@ import { loadDoc, type LoadDoc } from './loadDoc';
 const LoadAsk = lazy(() => import('./LoadAsk').then((m) => ({ default: m.LoadAsk })));
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
-import { ShiftView } from './ShiftView';
+import { ShiftPop } from './ShiftPop';
 import { cityState, short } from './PlaceInput';
 import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
@@ -39,7 +39,7 @@ import { useTripEffects } from './tripEffects';
 import { signOut, takeAuthResult, useAccount } from './account';
 
 type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
-type View = 'trip' | 'shift' | 'saved' | 'settings';
+type View = 'trip' | 'saved' | 'settings';
 type Snap = 'peek' | 'half' | 'full';
 
 const ls = {
@@ -72,6 +72,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => { trip.set({ tz: tz.iana }); }, [tz.iana]);
 
   const [view, setView0] = useState<View>('trip');
+  const [shiftBtn, setShiftBtn] = useState<HTMLElement | null>(null); // the button its window grows from; null = closed
   // Saved and Settings open from the top; the trip comes back where it was left
   const bodyRef = useRef<HTMLDivElement>(null);
   const tripScroll = useRef(0);
@@ -518,6 +519,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         </button>
       )}
 
+      {shiftBtn && <ShiftPop now={now} anchor={shiftBtn} onClose={() => setShiftBtn(null)} />}
       <aside ref={panelRef} className={`panel snap-${snap}`} aria-label="HOS ETA" hidden={wide && !open}>
         {!wide && (
           <div className="grip" {...sheet}>
@@ -536,8 +538,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)}</span></div>
           </div>
           <nav className="headBtns" aria-label="HOS ETA">
-            <button className={`chipBtn ${view === 'shift' ? 'on' : ''}`} onClick={() => { setView(view === 'shift' ? 'trip' : 'shift'); if (!wide && view !== 'shift') setSnap('full'); }}
-              aria-pressed={view === 'shift'}><Icon name="team" /><span>{t.shift}</span></button>
+            <button className={`chipBtn ${shiftBtn ? 'on' : ''}`} onClick={(e) => setShiftBtn(e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!shiftBtn}>
+              <Icon name="team" /><span>{t.shift}</span></button>
             <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}
               title={t.saved} aria-label={saved.length ? `${t.saved}: ${saved.length}` : t.saved}>
               <Icon name="save" />{saved.length > 0 && <span className="count num">{saved.length}</span>}
@@ -551,7 +553,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <button className="nextLoad" onClick={nextLoad} title={keyHint(t.nextLoad, 'N', isTouch())}><Icon name="plus" />{t.nextLoad}</button>
 
         <div className="pbody" ref={bodyRef}>
-          {/* the trip stays mounted under Shift / Saved / Settings: typed text, answers and the rate con survive a language change */}
+          {/* the trip stays mounted under Saved / Settings: typed text, answers and the rate con survive a language change */}
           <div className="tripView" hidden={view !== 'trip'}>
               <Step n={1} title={t.step1} summary={routeSummary} folded={folded.route} active={activeStep === 1}
                 onOpen={() => setFolded((f) => ({ ...f, route: false }))}>
@@ -621,7 +623,6 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               )}
               {showStops && route && <StopsList />}
           </div>
-          {view === 'shift' && <ShiftView now={now} onBack={() => setView('trip')} />}
           {view === 'saved' && (
             <SavedView saved={saved} tz={tz.iana} onBack={() => setView('trip')}
               onDelete={(id) => deleteSaved((s) => s.id === id)} onDeleteOrder={(o) => deleteSaved((s) => sameOrder(s.order, o))}
