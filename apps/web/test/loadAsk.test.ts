@@ -10,6 +10,7 @@ import { checkAppointments } from '../src/apptCheck';
 import type { Appt } from '../src/apptTime';
 import type { RouteStop } from '../src/share';
 import { durEn, noCoords, tripFacts } from '../src/tripFacts';
+import { localDates } from '../src/localDates';
 
 // ---- the trip facts made on the device ----
 
@@ -62,6 +63,19 @@ describe('ask Gemini about the load: the trip facts', () => {
     expect(facts.plan[2]).toMatch(/10-hour rest \(reset\) 10:00 at mile 600 \(in Amarillo, TX\), 500 mi to go$/);
     expect(facts.totals).toMatch(/^1,100 mi|^300 mi/);
     expect(durEn(125)).toBe('2 h 05 min');
+  });
+});
+
+describe('dates in the answers follow the language of the page', () => {
+  const en = 'Rest from Sat, Dec 26, 9:34 PM PST, ETA Sun, Dec 27, 12:05 AM PST.';
+  it('Russian and Romanian: day, month and 24-hour clock, the time zone stays', () => {
+    expect(localDates(en, 'ru-RU')).toBe('Rest from сб, 26 дек., 21:34 PST, ETA вс, 27 дек., 0:05 PST.');
+    expect(localDates(en, 'ro-RO')).toMatch(/^Rest from sâm\., 26 dec\., 21:34 PST, ETA dum\., 27 dec\., 0:05 PST\.$/);
+    expect(localDates('at 12:30 PM, ratio 9:75, 14:00', 'ru-RU')).toBe('at 12:30, ratio 9:75, 14:00');
+  });
+  it('English and a message to the broker stay as they are', () => {
+    expect(localDates(en, 'en-US')).toBe(en);
+    expect(localDates(`Hello team,\n\n${en}`, 'ru-RU')).toBe(`Hello team,\n\n${en}`);
   });
 });
 

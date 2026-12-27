@@ -45,9 +45,9 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
   const userDay = counter(LIMITS.perUserDay, 86_400_000);
 
   async function readBody(/** @type {any} */ req) {
-    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body; // Vercel parsed it
     const declared = Number(req.headers?.['content-length'] ?? 0);
     if (declared > MAX_BODY) throw new Error('big');
+    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body; // Vercel parsed it
     let size = 0;
     const chunks = [];
     for await (const c of req) {
@@ -101,7 +101,10 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
     if (!userDay.hit(email, now)) return sendJson(res, 429, { error: 'day' });
     if (!env.GEMINI_API_KEY) return sendJson(res, 503, { error: 'ai-off' });
 
-    const o = { key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || undefined, fetchImpl };
+    // the page hung up (the order was deleted, the window closed): the reading at Google stops too
+    const gone = new AbortController();
+    res.on?.('close', () => { if (!res.writableEnded) gone.abort(); });
+    const o = { key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || undefined, fetchImpl, signal: gone.signal };
     try {
       const leftToday = () => userDay.left(email, now);
       if (task === 'ask') return sendJson(res, 200, { answer: await geminiAsk(parts, question, lang, o), leftToday: leftToday() });
@@ -110,6 +113,7 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
       return sendJson(res, 200, { reading: await geminiRead(parts, o), leftToday: leftToday() });
     } catch (e) {
       const code = e instanceof GeminiError ? e.code : 'upstream';
+      if (code === 'gone') return res.end?.();
       console.warn(`[ai] ${task} failed: ${code}`); // no document, no question, no e-mail, no IP
       return sendJson(res, code === 'busy' ? 429 : 502, { error: code });
     }
