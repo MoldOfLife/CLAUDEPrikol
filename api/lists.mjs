@@ -2,7 +2,8 @@
  * /api/lists: the after-hours team's shared lists (what is left for the next shift).
  *
  * Gate: POST only → our own page only → JSON only → signed in with an allowed e-mail → limits → size → known action.
- * Everybody signed in reads and edits every list. Hidden text is cut out HERE, before the answer: it never reaches
+ * Everybody signed in reads and edits every list, unless the one who started it chose the people: for the rest such a
+ * list does not exist. Hidden text is cut out HERE, before the answer: it never reaches
  * the browser of someone who may not see it. E-mails stay on the server: the page only gets short ids of people.
  * Nothing from a list is written to logs.
  *
@@ -13,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
 import { geminiSubjects, GeminiError } from './_lib/gemini.mjs';
-import { applyOps, checkOps, MAX_BLOCKS, needsAi, okId, openText, textOf, usualSubjects, viewFor, WEEK_MS } from './_lib/listcore.mjs';
+import { applyOps, checkOps, checkWho, MAX_BLOCKS, needsAi, okId, openText, seesList, textOf, usualSubjects, viewFor, WEEK_MS } from './_lib/listcore.mjs';
 import { memoryStore, redisStore, storeEnv } from './_lib/liststore.mjs';
 
 export const TEAM = ['sveat', 'olga', 'damian', 'danu', 'augustin', 'ion', 'boris', 'timur'];
@@ -51,6 +52,9 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
   }
 
+  /** Out of date or not for me: the same answer, so nobody learns that the list is there. */
+  const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now) => l.at + WEEK_MS > now && seesList(l, me);
+
   return async function handler(/** @type {any} */ req, /** @type {any} */ res, now = Date.now()) {
     const cfg = authConfig(env);
     // only the dev server on this computer sets LISTS_LOCAL (vite.config.ts): there is no sign-in there, the page says who it is
@@ -76,11 +80,11 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
     }
     const a = body?.a;
     const who = { me, team: TEAM, local };
-    const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, rev: l.rev, blocks: viewFor(l.blocks, me).map(({ mh: _mh, ...b }) => b) });
+    const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], rev: l.rev, blocks: viewFor(l.blocks, me).map(({ mh: _mh, ...b }) => b) });
 
     try {
       if (a === 'index') {
-        const lists = (await s.all(now)).filter((/** @type {any} */ l) => l.at + WEEK_MS > now).sort((/** @type {any} */ x, /** @type {any} */ y) => y.at - x.at);
+        const lists = (await s.all(now)).filter((/** @type {any} */ l) => mine(l, me, now)).sort((/** @type {any} */ x, /** @type {any} */ y) => y.at - x.at);
         return sendJson(res, 200, {
           ...who,
           lists: lists.map((/** @type {any} */ l) => {
@@ -88,7 +92,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
             const first = v.find((b) => textOf(b.r).trim());
             const people = [...new Set([l.by, ...v.flatMap((b) => b.r.map((r) => r.by))])];
             const tasks = v.filter((b) => b.t === 'ck' && b.r.length);
-            return { id: l.id, at: l.at, people, title: first ? textOf(first.r).trim().slice(0, 90) : '', left: tasks.filter((b) => !b.d).length, tasks: tasks.length };
+            return { id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], people, title: first ? textOf(first.r).trim().slice(0, 90) : '', left: tasks.filter((b) => !b.d).length, tasks: tasks.length };
           }),
         });
       }
@@ -97,21 +101,23 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
 
       if (a === 'get') {
         const l = await s.get(id);
-        if (!l || l.at + WEEK_MS <= now) return sendJson(res, 404, { error: 'gone' });
+        if (!l || !mine(l, me, now)) return sendJson(res, 404, { error: 'gone' });
         return sendJson(res, 200, body.rev === l.rev ? { ...who, same: true, rev: l.rev } : { ...who, list: shown(l) });
       }
 
       if (a === 'save') {
         const ops = checkOps(body.ops, TEAM, me);
-        if (!ops) return sendJson(res, 400, { error: 'input' });
+        const to = body.w === undefined ? undefined : checkWho(body.w, TEAM, me);
+        if (!ops || to === null) return sendJson(res, 400, { error: 'input' });
         for (let i = 0; i < 6; i++) {
           const l = await s.get(id);
-          if (l ? l.at + WEEK_MS <= now : body.fresh !== true) return sendJson(res, 404, { error: 'gone' });
+          if (l ? !mine(l, me, now) : body.fresh !== true) return sendJson(res, 404, { error: 'gone' });
           const was = l ?? { id, at: now, by: me, rev: 0, blocks: [], gone: [] };
+          if (to !== undefined && was.by !== me) return sendJson(res, 403, { error: 'owner' });
           const next = applyOps(was.blocks, ops, me, now, { gone: was.gone });
           // the marks of the AI belong to the text it read: a changed line is looked at again
           const blocks = next.blocks.map((b) => { if (!b.mh || b.mh === hash(openText(b))) return b; const { m: _m, mh: _mh, ...rest } = b; return rest; });
-          const list = { ...was, gone: next.gone, blocks, rev: was.rev + 1 };
+          const list = { ...was, ...(to === undefined ? {} : { w: to }), gone: next.gone, blocks, rev: was.rev + 1 };
           if (next.blocks.length > MAX_BLOCKS || JSON.stringify(list).length > MAX_LIST) return sendJson(res, 413, { error: 'size' });
           if (await s.put(list, was.rev, was.at + WEEK_MS)) return sendJson(res, 200, { ...who, list: shown(list) });
         }
@@ -121,7 +127,8 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
       if (a === 'subjects') {
         const ids = Array.isArray(body.blocks) ? body.blocks.filter(okId).slice(0, 12) : [];
         const l = await s.get(id);
-        if (!l) return sendJson(res, 404, { error: 'gone' });
+        if (!l || !mine(l, me, now)) return sendJson(res, 404, { error: 'gone' });
+        if (l.w) return sendJson(res, 200, { ...who, list: shown(l) }); // for chosen people only: like hidden text, not for the AI
         const ask = l.blocks.flatMap((/** @type {any} */ b) => {
           const text = openText(b);
           return ids.includes(b.id) && needsAi(text) && b.mh !== hash(text) ? [{ id: b.id, text, h: hash(text) }] : [];
@@ -132,7 +139,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
         const found = await geminiSubjects(ask.map((/** @type {any} */ x) => x.text), { key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || undefined, fetchImpl });
         for (let i = 0; i < 6; i++) {
           const cur = await s.get(id);
-          if (!cur) return sendJson(res, 404, { error: 'gone' });
+          if (!cur || cur.w) return sendJson(res, 404, { error: 'gone' });
           const list = {
             ...cur, rev: cur.rev + 1,
             blocks: cur.blocks.map((/** @type {any} */ b) => {

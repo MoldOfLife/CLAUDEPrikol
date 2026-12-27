@@ -149,6 +149,32 @@ describe('/api/lists', () => {
     expect((await call(h, { a: 'get', id: 'list001', rev: 1 }, hdr('b@example.com'))).same).toBe(true);
     expect((await call(h, { a: 'index' }, hdr('c@example.com'))).lists[0]).toMatchObject({ title: 'всем', people: ['danu'] });
   });
+  it('a list for chosen people: for the rest it does not exist, in no answer', async () => {
+    const h = makeLists(ENV, (() => { throw new Error('nothing may go to the AI'); }) as any, memoryStore());
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => hdr(`${x}@example.com`)), id = 'list001';
+    const r = await call(h, { a: 'save', id, fresh: true, w: ['olga'], ops: [set('aaaaaa', [{ s: 'PO 88121 - Dallas - POD needed', by: 'danu' }])] }, a);
+    expect([r.status, r.list.by, r.list.w]).toEqual([200, 'danu', ['olga']]);
+    expect((await call(h, { a: 'index' }, b)).lists[0]).toMatchObject({ by: 'danu', w: ['olga'] });
+    expect((await call(h, { a: 'get', id }, b)).list.w).toEqual(['olga']);
+    expect((await call(h, { a: 'index' }, c)).lists).toEqual([]);
+    for (const body of [{ a: 'get', id }, { a: 'get', id, rev: 1 }, { a: 'save', id, ops: [] }, { a: 'save', id, fresh: true, w: [], ops: [set('bbbbbb', [{ s: 'x', by: 'ion' }])] }, { a: 'subjects', id, blocks: ['aaaaaa'] }]) {
+      const x = await call(h, body, c);
+      expect([x.status, x.error, Object.keys(x).length]).toEqual([404, 'gone', 2]);
+    }
+    // Olga writes in it, but does not choose the people; the text is not for the AI
+    expect((await call(h, { a: 'save', id, ops: [set('cccccc', [{ s: 'вижу', by: 'olga' }])] }, b)).list).toMatchObject({ by: 'danu', w: ['olga'] });
+    expect((await call(h, { a: 'save', id, w: [], ops: [] }, b)).error).toBe('owner');
+    expect((await call(h, { a: 'subjects', id, blocks: ['aaaaaa'] }, a)).status).toBe(200);
+    // its author opens it for everybody and closes it again
+    expect((await call(h, { a: 'save', id, w: [], ops: [] }, a)).list.w).toEqual([]);
+    expect((await call(h, { a: 'get', id }, c)).list.blocks).toHaveLength(2);
+    await call(h, { a: 'save', id, w: ['ion'], ops: [] }, a);
+    expect((await call(h, { a: 'get', id }, b)).status).toBe(404);
+    // a strange request never makes it wider than asked
+    for (const w of [['nobody'], 'olga', [1], ['x:c'], null]) expect((await call(h, { a: 'save', id, w, ops: [] }, a)).error).toBe('input');
+    expect((await call(h, { a: 'save', id, w: ['danu'], ops: [] }, a)).list.w).toEqual(['danu']);
+    expect((await call(h, { a: 'get', id }, b)).status).toBe(404);
+  });
   it('a week later the list is gone', async () => {
     const h = makeLists(ENV, fetch, memoryStore());
     await call(h, { a: 'save', id: 'list001', fresh: true, ops: [set('aaaaaa', [{ s: 'x', by: 'danu' }])] }, hdr('a@example.com'));

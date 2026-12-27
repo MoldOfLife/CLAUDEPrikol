@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { initialLang, LOCALE } from '../i18n';
 import { Icon, type IconName } from '../icons';
 import { go } from '../page';
 import { nameOf, SHIFT_TZ, type Who } from '../shifts';
 import { newId, type BlockType } from './core';
-import { Editor, type Sel } from './editor';
+import { Editor, type Eye, type Sel } from './editor';
 import { call, ListSync, localPerson, type Code, type ListError, type ListInfo, type Status } from './sync';
 import { TEXTS } from './texts';
 import './lists.css';
@@ -27,6 +27,9 @@ export function Lists() {
   const [names, setNames] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [eyes, setEyes] = useState('');
+  const [aud, setAud] = useState<{ by: string; w: string[] } | null>(null); // for whom the open list is
+  const [pick, setPick] = useState<string[] | null>(null); // the same while it is being chosen; null = everybody
+  const [eye, setEye] = useState<Eye | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; n: number } | null>(null);
 
   const name = useCallback((id: string) => (id.startsWith('x:') ? id.slice(2) : nameOf(id as Who, lang)), [lang]);
@@ -61,17 +64,25 @@ export function Lists() {
   const me = who?.me;
   useEffect(() => {
     if (!open || !me || !box.current) return;
-    setSel(null); setNote(''); setEyes('');
-    let t1 = 0;
+    setSel(null); setNote(''); setEyes(''); setAud(open.fresh ? { by: me, w: [] } : null); setPick(null);
+    let t1 = 0, was = '', chosen = '';
     const e = new Editor(box.current, me, {
       change: () => { s.changed(); window.clearTimeout(t1); t1 = window.setTimeout(() => void refresh(), 2500); },
-      sel: (x) => { setSel(x); setNames(x?.hidden ?? []); setNote(''); s.touch(); },
+      sel: (x) => {
+        setSel(x); s.touch();
+        const now = JSON.stringify([x?.text, x?.hidden]);
+        if (now !== chosen) { chosen = now; setNames(x?.hidden ?? []); setNote(''); } // the names stay while someone else types
+      },
+      eye: setEye,
       copy: (text, r) => {
         void navigator.clipboard.writeText(text).then(() => setTip({ x: r.left + r.width / 2, y: r.top, n: Date.now() }), () => window.prompt(t.copyTip, text));
       },
       name: (id) => live.current.name(id), when: (ms) => live.current.hour.format(ms),
     });
-    const s = new ListSync(open.id, open.fresh, e, { status: setStatus, list: () => undefined });
+    const s = new ListSync(open.id, open.fresh, e, {
+      status: (x) => { setStatus(x); if (x === 'gone') { e.lock(); void refresh(); } },
+      list: (l) => { const now = `${l.by}|${l.w}`; if (now !== was) { if (was) void refresh(); was = now; setAud({ by: l.by, w: l.w }); setPick(l.w.length ? l.w : null); } },
+    });
     ed.current = e; sync.current = s;
     void s.start().then(() => { if (open.fresh) box.current?.focus(); });
     return () => { window.clearTimeout(t1); s.stop(); e.destroy(); ed.current = null; };
@@ -80,9 +91,14 @@ export function Lists() {
   useEffect(() => { if (!tip) return; const id = window.setTimeout(() => setTip(null), 1300); return () => window.clearTimeout(id); }, [tip]);
 
   const others = (who?.team ?? []).filter((p) => p !== me);
+  const inList = others.filter((p) => !aud?.w.length || aud.w.includes(p) || p === aud.by); // text can only be left for those who open the list
+  const myList = !!aud && aud.by === me;
+  const withMe = (ids: string[]) => [...new Set(ids)].map((p) => (p === me ? t.self(name(p)) : name(p))).join(', ');
+  const share = (w: string[]) => { if (!aud) return; setAud({ ...aud, w }); setPick(w.length ? w : null); sync.current?.share(w); window.setTimeout(() => void refresh(), 1500); };
+  const dirty = !!pick && [...pick].sort().join() !== [...(aud?.w ?? [])].sort().join();
+  const sayList = !aud ? '' : `${aud.w.length ? t.listFor(withMe([aud.by, ...aud.w])) : pick ? t.listPick : t.listAll}${myList ? '' : `. ${t.listBy(name(aud.by))}`}`;
   const look = (p: string) => { setEyes(p); ed.current?.lookAs(p || null); };
   const hide = (list: string[]) => {
-    if (!sel?.text) { setNote(t.needText); return; }
     ed.current?.hide(list);
     setNote('');
   };
@@ -111,7 +127,7 @@ export function Lists() {
           {lists?.map((l) => (
             <li key={l.id} className={l.id === open?.id ? 'on' : ''}>
               <button className="liItem" aria-current={l.id === open?.id || undefined} onClick={() => { if (l.id !== open?.id) setOpen({ id: l.id, fresh: false, at: l.at }); }}>
-                <b>{l.title || t.untitled}</b><span>{l.people.map(name).join(', ')}{l.tasks > 0 && ` · ${t.tasks(l.left, l.tasks)}`}</span>
+                <b>{l.title || t.untitled}</b>{l.w.length > 0 && <span className="liFor"><Icon name="lock" />{withMe([l.by, ...l.w])}</span>}<span>{l.people.map(name).join(', ')}{l.tasks > 0 && ` · ${t.tasks(l.left, l.tasks)}`}</span>
               </button>
               <button className="liDate num" onClick={flip} title={t.zoneTip}>{brief.format(l.at)}</button>
             </li>
@@ -138,26 +154,43 @@ export function Lists() {
         </> : <p className="liPick muted">{lists ? t.pick : ''}</p>}
       </main>
 
-      <aside className="liSide" aria-label={t.who}>
+      <aside className="liSide" aria-label={t.whoList} onMouseDown={(e) => { if (!(e.target as Element).closest('select')) e.preventDefault(); }}>
+        {open && aud && <section className="liBox">
+          <h2><Icon name="team" />{t.whoList}</h2>
+          <p className="liSay" aria-live="polite">{sayList}</p>
+          {myList && <div className="liSeg" role="group" aria-label={t.whoList}>
+            <button aria-pressed={!pick} onClick={() => { if (aud.w.length) share([]); else setPick(null); }}>{t.everyone}</button>
+            <button aria-pressed={!!pick} onClick={() => setPick((p) => p ?? aud.w)}>{t.some}</button>
+          </div>}
+          {myList && pick && <div className="liPeople">
+            {others.map((p) => <button key={p} className={`by-${p}`} aria-pressed={pick.includes(p)} onClick={() => setPick(pick.includes(p) ? pick.filter((x) => x !== p) : [...pick, p])}>{name(p)}</button>)}
+          </div>}
+          {myList && dirty && pick.length > 0 && <button className="liOnly" onClick={() => share(pick)}>{t.send}</button>}
+        </section>}
+        <section className="liBox">
         <h2><Icon name="lock" />{t.who}</h2>
         <p className="liSay" aria-live="polite">{say}</p>
+        {sel?.text && !eyes && <>
         <div className="liPeople">
-          {others.map((p) => <button key={p} className={`by-${p}`} onMouseDown={keep} disabled={!!eyes || locked} aria-pressed={names.includes(p)} onClick={() => { setNote(''); setNames((n) => (n.includes(p) ? n.filter((x) => x !== p) : [...n, p])); }}>{name(p)}</button>)}
+          {inList.map((p) => <button key={p} className={`by-${p}`} onMouseDown={keep} disabled={locked} aria-pressed={names.includes(p)} onClick={() => { setNote(''); setNames((n) => (n.includes(p) ? n.filter((x) => x !== p) : [...n, p])); }}>{name(p)}</button>)}
         </div>
-        <button className="liOnly" onMouseDown={keep} disabled={!!eyes || locked} onClick={() => (sel?.text && !names.length ? setNote(t.needNames) : hide(names))}>{t.only}</button>
-        <button className="liAll" onMouseDown={keep} disabled={!!eyes || locked} onClick={() => hide([])}>{t.all}</button>
+        <button className="liOnly" onMouseDown={keep} disabled={locked} onClick={() => (!names.length ? setNote(t.needNames) : hide(names))}>{t.only}</button>
+        <button className="liAll" onMouseDown={keep} disabled={locked} onClick={() => hide([])}>{t.all}</button>
+        </>}
+        </section>
         <label className="liEyes"><span className="muted">{t.eyes}</span>
-          <select value={eyes} onChange={(e) => look(e.target.value)} disabled={!open}><option value="">{me ? t.self(name(me)) : ''}</option>{others.map((p) => <option key={p} value={p}>{name(p)}</option>)}</select>
+          <select value={eyes} onChange={(e) => look(e.target.value)} disabled={!open}><option value="">{me ? t.self(name(me)) : ''}</option>{inList.map((p) => <option key={p} value={p}>{name(p)}</option>)}</select>
         </label>
         {eyes && <button className="liAll" onClick={() => look('')}>{t.back}</button>}
       </aside>
-      {tip && <Copied key={tip.n} x={tip.x} y={tip.y} text={t.copied} />}
+      {tip && <Tip key={tip.n} x={tip.x} y={tip.y}>{t.copied}</Tip>}
+      {eye && <Tip key={`${eye.x},${eye.y}`} x={eye.x} y={eye.y} eye>{t.from}: <b>{withMe([eye.from])}</b><br />{t.to}: <b>{withMe(eye.to)}</b></Tip>}
     </div>
   );
 }
 
-function Copied({ x, y, text }: { x: number; y: number; text: string }) {
+function Tip({ x, y, eye, children }: { x: number; y: number; eye?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.style.setProperty('left', `${x}px`); ref.current?.style.setProperty('top', `${y}px`); }, [x, y]);
-  return <div ref={ref} className="liTip" role="status">{text}</div>;
+  return <div ref={ref} className={`liTip${eye ? ' eyeTip' : ''}`} role="status">{children}</div>;
 }

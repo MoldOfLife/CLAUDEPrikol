@@ -8,7 +8,9 @@ import { applyOps, diffOps, match, mayHide, newId, subjectSpans, textOf, toChars
 export interface Pos { i: number; o: number }
 export interface Sel { text: string; hidden: string[] | null; owner: string; mayChange: boolean; flags: string; type: BlockType }
 interface Step { before: Block[]; after: Block[]; sel: [Pos, Pos] | null; typing: number; id: string }
-interface Hooks { change: () => void; sel: (s: Sel | null) => void; copy: (text: string, at: DOMRect) => void; name: (id: string) => string; when: (ms: number) => string }
+/** The crossed-out eye after a hidden piece: who hid it and for whom. */
+export interface Eye { from: string; to: string[]; x: number; y: number }
+interface Hooks { eye: (e: Eye | null) => void; change: () => void; sel: (s: Sel | null) => void; copy: (text: string, at: DOMRect) => void; name: (id: string) => string; when: (ms: number) => string }
 
 const START: Record<string, BlockType> = { '#': 'h1', '##': 'h2', '-': 'li', '*': 'li', '[]': 'ck', '[ ]': 'ck', '>': 'qt' };
 const MD = /^(##|#|-|\*|\[ ?\]|>) /;
@@ -23,6 +25,8 @@ export class Editor {
   private composing = false;
   private as: string | null = null; // looking with someone else's eyes: read only
   private off: (() => void)[] = [];
+  private closed = false;
+  private over: Element | null = null; // the eye under the pointer
   private drawn = new WeakMap<Element, Block>(); // what a line shows, so that untouched lines cost nothing
 
   constructor(readonly el: HTMLElement, public me: string, private h: Hooks) {
@@ -51,14 +55,30 @@ export class Editor {
       const s = (e.target as HTMLElement).closest<HTMLElement>('.subj');
       if (s && getSelection()?.isCollapsed !== false) this.h.copy(s.textContent ?? '', s.getBoundingClientRect());
     });
+    on(el, 'mousemove', (e: MouseEvent) => {
+      const x = (e.target as HTMLElement).closest<HTMLElement>('.eye'), r = x ? [...x.getClientRects()].pop() : undefined;
+      const w = x ? parseFloat(getComputedStyle(x).paddingRight) : 0;
+      this.look(x && r && e.clientX >= r.right - w && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom ? x : null, r, w);
+    });
+    on(el, 'mouseleave', () => this.look(null));
+    if (el.parentElement) on(el.parentElement, 'scroll', () => this.look(null));
     on(document, 'selectionchange', () => { if (el.contains(getSelection()?.anchorNode ?? null)) this.tell(); });
   }
-  destroy() { this.off.forEach((f) => f()); this.el.replaceChildren(); }
+  private look(x: HTMLElement | null, r?: DOMRect, w = 0) {
+    if (x === this.over) return;
+    this.over = x;
+    this.el.classList.toggle('onEye', !!x);
+    this.h.eye(x && r ? { from: x.dataset.o ?? '', to: (x.dataset.w ?? '').split(','), x: r.right - w / 2, y: r.top } : null);
+  }
+  destroy() { this.look(null); this.off.forEach((f) => f()); this.el.replaceChildren(); }
 
   // ---- drawing ----
   load(blocks: Block[]) { this.past = []; this.future = []; this.blocks = blocks; this.fill(); this.draw(); }
   private fill() { if (!this.blocks.length) this.blocks = [{ id: newId(), t: 'p', r: [], at: Date.now() }]; }
-  lookAs(who: string | null) { this.as = who; this.el.contentEditable = who ? 'false' : 'true'; this.draw(); }
+  lookAs(who: string | null) { this.as = who; this.el.contentEditable = who || this.closed ? 'false' : 'true'; this.draw(); }
+
+  /** The list is no longer there for me: it can be read and copied, but not written into nowhere. */
+  lock() { this.closed = true; this.el.contentEditable = 'false'; }
 
   draw() {
     const list = this.as ? viewFor(this.blocks, this.as) : this.blocks;
@@ -87,27 +107,28 @@ export class Editor {
     this.drawn.set(ln, b);
     const box = document.createElement('div'), text = textOf(b.r), spans = subjectSpans(text, b.m);
     let at = 0;
-    for (const r of b.r) {
+    b.r.forEach((r, k) => {
+      const then = b.r[k + 1], last = !!r.w && !(then?.w === r.w && then.o === r.o);
       // a piece is cut where a subject begins or ends
       for (let a = 0; a < r.s.length;) {
         const s = spans.find(([x, y]) => at + a < y && at + r.s.length > x);
         const inside = s && at + a >= s[0];
         const e = Math.min(r.s.length, s ? (inside ? s[1] : s[0]) - at : r.s.length);
         const x = document.createElement('span');
-        x.className = ['r', ...[...(r.f ?? '')].map((f) => `f${f}`), ...(r.w ? ['pv'] : []), ...(r.by !== first ? ['by', css(r.by)] : [])].join(' ');
-        if (r.by !== first) x.title = this.h.name(r.by);
+        x.className = ['r', ...[...(r.f ?? '')].map((f) => `f${f}`), ...(r.w ? ['pv'] : []), ...(last && e === r.s.length ? ['eye'] : []), ...(r.by !== first ? ['by', css(r.by)] : [])].join(' ');
+        if (last && e === r.s.length) { x.dataset.o = r.o; x.dataset.w = r.w; } else if (r.by !== first) x.title = this.h.name(r.by);
         x.textContent = r.s.slice(a, e);
         let to: HTMLElement = box;
         if (inside) {
-          const last = box.lastElementChild as HTMLElement | null;
-          if (last?.dataset.n === String(s[0])) to = last;
+          const open = box.lastElementChild as HTMLElement | null;
+          if (open?.dataset.n === String(s[0])) to = open;
           else { to = document.createElement('span'); to.className = 'subj'; to.dataset.n = String(s[0]); box.append(to); }
         }
         to.append(x);
         a = e;
       }
       at += r.s.length;
-    }
+    });
     if (!text) box.append(document.createElement('br'));
     if (ln.innerHTML !== box.innerHTML) ln.replaceChildren(...box.childNodes);
   }

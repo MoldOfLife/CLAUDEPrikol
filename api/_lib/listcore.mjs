@@ -57,6 +57,14 @@ export const sees = (/** @type {{ by: string, w?: string, o?: string }} */ x, /*
 /** Only its writer and the one who hid it say who sees it. */
 export const mayHide = (/** @type {{ by: string, w?: string, o?: string }} */ x, /** @type {string} */ me) => !x.w || x.o === me || x.by === me;
 
+/** A whole list may be for some people only (`w`): then only they and the one who started it know that it exists. */
+export const seesList = (/** @type {{ by: string, w?: string }} */ l, /** @type {string} */ me) => !l.w || l.by === me || l.w.split(',').includes(me);
+/** People for a list as they came from the page. '' = everybody; null = not a proper request. Never wider than asked. */
+export function checkWho(/** @type {unknown} */ v, /** @type {string[]} */ team, /** @type {string} */ me) {
+  if (!Array.isArray(v) || v.length > team.length || v.some((x) => !team.includes(x))) return null;
+  return v.length ? [...new Set(v)].filter((x) => x !== me).sort().join(',') || me : '';
+}
+
 /** The list as `me` may see it: no trace of the rest, not even that it exists. @returns {Block[]} */
 export function viewFor(/** @type {Block[]} */ blocks, /** @type {string} */ me) {
   return blocks.flatMap((b) => {

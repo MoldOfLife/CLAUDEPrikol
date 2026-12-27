@@ -4,8 +4,9 @@ import type { Editor } from './editor';
 /** Talking to /api/lists. The server knows who is signed in; what I may not see never arrives here. */
 export type Code = 'signin' | 'auth-off' | 'store-off' | 'gone' | 'size' | 'rate' | 'net';
 export class ListError extends Error { constructor(readonly code: Code) { super(code); } }
-export interface ListInfo { id: string; at: number; people: string[]; title: string; left: number; tasks: number }
-export interface ListData { id: string; at: number; by: string; rev: number; blocks: Block[] }
+export interface ListInfo { id: string; at: number; by: string; w: string[]; people: string[]; title: string; left: number; tasks: number }
+/** `w`: the people the list is for; empty = everybody. */
+export interface ListData { id: string; at: number; by: string; w: string[]; rev: number; blocks: Block[] }
 export interface Answer { me: string; team: string[]; local: boolean; lists?: ListInfo[]; list?: ListData; same?: boolean }
 
 const PERSON = 'lists.person'; // only on the dev server of this computer, where there is no sign-in
@@ -39,9 +40,11 @@ export class ListSync {
   private pollT = 0;
   private aiT = 0;
   private aiFor = new Set<string>();
+  private few = false; // the list is for chosen people only: such text does not go to the AI
+  private to: string[] | null = null; // the people for the list, still to be sent
   private active = Date.now();
   private wake = () => { this.active = Date.now(); if (document.visibilityState === 'visible') this.poll(0); };
-  private leave = () => { const ops = this.ops(); if (ops.length && !this.dead) void call({ a: 'save', id: this.id, fresh: this.fresh, ops }, true).catch(() => undefined); };
+  private leave = () => { const ops = this.ops(); if ((ops.length || (this.to && !this.fresh)) && !this.dead) void call(this.body(ops), true).catch(() => undefined); };
 
   constructor(readonly id: string, private fresh: boolean, private ed: Editor, private h: { status: (s: Status) => void; list: (l: ListData) => void }) {}
 
@@ -51,7 +54,7 @@ export class ListSync {
       try {
         const { list } = await call({ a: 'get', id: this.id });
         if (this.dead || !list) return;
-        this.srv = list.blocks; this.rev = list.rev;
+        this.srv = list.blocks; this.rev = list.rev; this.few = list.w.length > 0;
         this.ed.load(list.blocks);
         this.h.list(list); this.h.status('saved');
       } catch (e) { if (!this.dead) { this.h.status((e as ListError).code); if ((e as ListError).code === 'net') this.pollT = window.setTimeout(() => void this.start(), 5000); } return; }
@@ -75,6 +78,10 @@ export class ListSync {
     if (!this.srv.length && b.every((x) => !textOf(x.r))) return [];
     return diffOps(this.srv, b);
   }
+  /** The people go in one request with the text: there is no moment when others could see it. */
+  private body(ops: ReturnType<typeof diffOps>) { return { a: 'save', id: this.id, fresh: this.fresh, ops, ...(this.to ? { w: this.to } : {}) }; }
+  /** For whom the list is; nobody named = for everybody. An untouched new list remembers it until its first letter. */
+  share(w: string[]) { this.to = w; if (!this.fresh || this.busy) this.changed(); }
   changed() {
     this.active = Date.now();
     this.h.status('saving');
@@ -84,11 +91,12 @@ export class ListSync {
   private async save() {
     if (this.dead) return;
     if (this.busy) { this.changed(); return; }
-    const ops = this.ops(), sent = this.ed.blocks;
-    if (!ops.length) { this.h.status('saved'); return; }
+    const ops = this.ops(), sent = this.ed.blocks, to = this.to;
+    if (!ops.length && (!to || this.fresh)) { this.h.status('saved'); return; }
     this.busy = true;
     try {
-      const { list } = await call({ a: 'save', id: this.id, fresh: this.fresh, ops });
+      const { list } = await call(this.body(ops));
+      if (this.to === to) this.to = null;
       this.fresh = false; this.tries = 0;
       ops.forEach((o) => this.aiFor.add(o.id));
       if (list) this.take(list, sent);
@@ -103,10 +111,10 @@ export class ListSync {
   }
   private take(list: ListData, sent: Block[]) {
     if (this.dead || list.rev < this.rev) return;
-    this.srv = list.blocks; this.rev = list.rev;
+    this.srv = list.blocks; this.rev = list.rev; this.few = list.w.length > 0;
     this.ed.receive(list.blocks, sent);
-    this.h.list(list);
-    this.h.status(this.ops().length ? 'saving' : 'saved');
+    this.h.list(this.to ? { ...list, w: this.to } : list);
+    this.h.status(this.ops().length || this.to ? 'saving' : 'saved');
   }
   private poll(ms: number) {
     window.clearTimeout(this.pollT);
@@ -132,7 +140,7 @@ export class ListSync {
     this.aiT = window.setTimeout(async () => {
       const ids = this.srv.filter((b) => this.aiFor.has(b.id) && !b.m && needsAi(openText(b))).map((b) => b.id).slice(0, 12);
       this.aiFor.clear();
-      if (!ids.length || this.dead) return;
+      if (!ids.length || this.dead || this.few) return;
       const sent = this.srv;
       try {
         const { list } = await call({ a: 'subjects', id: this.id, blocks: ids });
