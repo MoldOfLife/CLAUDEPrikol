@@ -8,6 +8,9 @@ import { iconFor } from './weather';
 import { BRAND_TAG } from './stopsData';
 import { reducedMotion, TruckSide } from './truck';
 import { focusOn, trip, useTrip } from './trip';
+import { worstLate, type ApptCheck } from './apptCheck';
+import { apptText, whereOf } from './RoutePanel';
+import { cityState } from './PlaceInput';
 
 /** "Wed, Dec 9, 3:45 PM PST" -> ["Wed, Dec 9, 3:45 PM", "PST"]: the zone is shown smaller next to the time. */
 export function splitZone(s: string): [string, string] {
@@ -16,23 +19,24 @@ export function splitZone(s: string): [string, string] {
 }
 
 /** What the result says in words: on time / late when the delivery time is known, else whether the hours are enough. */
-export function verdictOf(r: EtaResult, resting: boolean, deadlineMs: number | null) {
+export function verdictOf(r: EtaResult, resting: boolean, deadlineMs: number | null, checks: ApptCheck[] = []) {
   const first = r.segments[0];
   const finishing = resting && !!first && first.type !== 'drive' && first.type !== 'stop' && first.type !== 'work' && first.milesFromStart === 0;
   const later = r.segments.filter((x, i) => (x.type === 'reset' || x.type === 'restart') && !(finishing && i === 0));
   const restart = later.some((x) => x.type === 'restart');
-  const lateMin = deadlineMs !== null ? Math.max(0, Math.round((r.etaMs - deadlineMs) / 60000)) : null;
+  // every stop with an appointment counts, not only the last one
+  const lateMin = checks.length ? worstLate(checks) : deadlineMs !== null ? Math.max(0, Math.round((r.etaMs - deadlineMs) / 60000)) : null;
   return { finishing, later, restart, lateMin, bad: lateMin !== null ? lateMin > 0 : later.length > 0 };
 }
 
 /** Result, in this order: the answer in words, the ETA, one line of facts, two actions, then the closed details. */
-export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, deadline }: {
+export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, checks }: {
   r: EtaResult; tzIana: string; resting: boolean; updating: boolean; onBroker: () => void; onCopy: () => void;
-  /** the final delivery's last on-time moment and how to show it */
-  deadline: { ms: number; label: string } | null;
+  /** every stop with a dated appointment, checked against its arrival */
+  checks: ApptCheck[];
 }) {
   const { t, locale } = useI18n();
-  const { finishing, later, restart, lateMin, bad } = verdictOf(r, resting, deadline?.ms ?? null);
+  const { finishing, later, restart, lateMin, bad } = verdictOf(r, resting, null, checks);
   const first = r.segments[0];
   const restH = restart ? '34 h' : '10 h';
   const words = lateMin !== null
@@ -63,7 +67,7 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, dea
         <span className="tzTag">{splitZone(formatInTz(r.etaMs, tzIana, locale))[1]}</span>
       </div>
       <div className="resLine num">{line}</div>
-      {deadline && <div className="small muted">{deadline.label}</div>}
+      {checks.length > 0 && <ApptChecks checks={checks} />}
       {finishing && <div className="small muted">{t.finishingRest(t.seg[first.type as 'reset' | 'restart'], formatInTz(first.endMs, tzIana, locale))}</div>}
       {danger > 0 && (
         <div className="srcNote car" role="status">
@@ -214,6 +218,32 @@ function TripBar({ r }: { r: EtaResult }) {
         ))}
       </div>
       <div className="tbLegend"><span><i className="tbKey drive" />{t.seg.drive}</span><span><i className="tbKey reset" />{t.legendReset}</span><span><i className="tbKey stop" />{t.legendStop}</span></div>
+    </div>
+  );
+}
+
+/** One line per stop with an appointment: where, when, and whether the truck makes it. */
+function ApptChecks({ checks }: { checks: ApptCheck[] }) {
+  const { t, locale } = useI18n();
+  const waits = checks.some((c) => !c.final && c.earlyMin > 0);
+  return (
+    <div className="apptChecks" aria-label={t.apptTitle}>
+      {checks.map((c) => {
+        const s = c.stop;
+        const late = c.lateMin > 0;
+        return (
+          <div key={s.id} className={`apptCheck ${late ? 'isLate' : 'isOk'}`}>
+            <i>{s.kind === 'pickup' ? t.pickupShort : t.deliveryShort}</i>
+            <div>
+              <b>{s.place ? cityState(s.place) : s.draft?.text ?? ''}</b>
+              <span className="small muted">{apptText(s.info!.appt!, whereOf(s.place, s.draft?.text), locale, t)}</span>
+              <span className="apptVerdict"><Icon name={late ? 'clock' : 'check'} />{late ? t.apptLate(fmtDuration(c.lateMin, t)) : t.apptSpare(fmtDuration(c.spareMin, t))}</span>
+              {c.earlyMin > 0 && <span className="small muted">{t.apptEarly(fmtDuration(c.earlyMin, t))}</span>}
+            </div>
+          </div>
+        );
+      })}
+      {waits && <div className="small muted">{t.apptWaitNote}</div>}
     </div>
   );
 }

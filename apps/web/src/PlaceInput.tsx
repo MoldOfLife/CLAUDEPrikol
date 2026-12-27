@@ -11,14 +11,15 @@ import { trip } from './trip';
 
 export const short = (p: Place) => p.label.replace(/\s*\([^)]*\)$/, '');
 
-/** "Dallas, TX": how brokers write a place. */
+/** "Dallas, TX": how brokers write a place. For an address or a business, the town from its details, not the street. */
 export function cityState(p: Place): string {
   const name = short(p);
   if (/,\s*[A-Z]{2}$/.test(name)) return name;
-  const parts = [name, ...(p.sub ?? '').split(',')].map((x) => x.trim()).filter(Boolean);
-  for (const part of parts.slice(1)) {
+  const parts = [name, ...(p.sub ?? '').split(',')].map((x) => x.trim().replace(/\s+\d{5}(-\d{4})?$/, '')).filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
     const st = STATE_LABELS.find(([code, full]) => part === code || part.toLowerCase() === full.toLowerCase());
-    if (st) return `${name.split(',')[0]}, ${st[0]}`;
+    if (st) return `${i >= 2 ? parts[i - 1] : name.split(',')[0]}, ${st[0]}`;
   }
   return name;
 }

@@ -14,8 +14,8 @@ import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
 import { cumulative, TRUCK_MPH } from './geo';
 import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
 import { Icon } from './icons';
-import { apptText, isTouch, RouteMore, routeLine, RouteStep, whereOf } from './RoutePanel';
-import { deadlineOf } from './apptTime';
+import { isTouch, RouteMore, routeLine, RouteStep } from './RoutePanel';
+import { checkAppointments } from './apptCheck';
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
 import { cityState, short } from './PlaceInput';
@@ -361,12 +361,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const speedShown = vals.speed.trim() || SPEED_PROFILES[mode];
   const eta = calc ? formatInTz(calc.r.etaMs, tz.iana, locale) : null;
   const load = useTrip((s) => s.load);
-  const lastStop = placed[placed.length - 1];
-  const lastWhere = whereOf(lastStop?.place ?? null);
-  const lastDeadline = lastStop?.kind === 'delivery' ? deadlineOf(lastStop.info?.appt, lastWhere) : null;
-  const deadline = lastDeadline !== null && lastStop?.info?.appt
-    ? { ms: lastDeadline, label: t.deadline(t.kindDelivery, apptText(lastStop.info.appt, lastWhere, locale, t)) } : null;
-  const verdict = calc ? verdictOf(calc.r, calc.resting, deadline?.ms ?? null) : null;
+  const checks = useMemo(() => (calc ? checkAppointments(placed, calc.r.arrivals) : []), [calc, stops]); // eslint-disable-line react-hooks/exhaustive-deps
+  const verdict = calc ? verdictOf(calc.r, calc.resting, null, checks) : null;
   const verdictBad = !!verdict?.bad;
   const verdictWords = verdict
     ? (verdict.lateMin !== null ? (verdict.lateMin > 0 ? t.lateBy(fmtDuration(verdict.lateMin, t)) : t.onTime)
@@ -516,7 +512,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {calc && !hasErrs && (
                 <section className={`step ${activeStep === 3 ? 'active' : ''}`} aria-label={t.step3}>
                   <div className="stepHead"><span className="stepNum">3</span><h2>{t.step3}</h2></div>
-                  <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} deadline={deadline} />
+                  <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} checks={checks} />
                 </section>
               )}
               {showStops && route && <StopsList />}
@@ -555,7 +551,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} initial={load?.number ?? ''} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
       )}
       {broker && calc && (
-        <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} from={start ? cityState(start) : ''} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
+        <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} truck={start} final={checks.find((c) => c.final) ?? null} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}
           onClose={() => setBroker(false)} onCopied={() => say(t.bkCopied)} />
       )}
       <div className="toastWrap" aria-live="polite">
