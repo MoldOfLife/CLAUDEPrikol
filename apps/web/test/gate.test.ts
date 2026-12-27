@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { authConfig, seal } from '../../../api/_lib/auth.mjs';
 // @ts-ignore plain JS modules
 import { siteGate } from '../../../api/_lib/gate.mjs';
+import { gate as vercelGate } from '../../../middleware';
 
 const ENV = {
   SITE_PRIVATE: '1', GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 's', AUTH_SECRET: 'x'.repeat(40),
@@ -53,5 +54,46 @@ describe('team-only site (SITE_PRIVATE=1)', () => {
     const html = readFileSync(new URL('../public/signin.html', import.meta.url), 'utf8');
     expect(html).not.toMatch(/<script>|\sstyle=|\son[a-z]+=|https?:\/\//i);
     expect(readFileSync(new URL('../public/signin.js', import.meta.url), 'utf8')).toMatch(/textContent/);
+  });
+});
+
+/** The same cases through the Vercel middleware (self-contained copy of the rules, Web Crypto). */
+describe('Vercel middleware gives the same answers as the local gate', () => {
+  const asVercel = async (url: string, headers: Record<string, string>, env: Record<string, string>, method = 'GET', now = NOW) => {
+    const r = await vercelGate(new Request(`https://hos.example.com${url}`, { method, headers }), env, now);
+    if (r.headers.get('x-middleware-next') === '1') return { pass: true };
+    const loc = r.headers.get('location');
+    return loc ? { pass: false, status: r.status, location: loc } : { pass: false, status: r.status };
+  };
+  const cases: [string, Record<string, string>, Record<string, string>, string?, number?][] = [
+    ['/', page, { ...ENV, SITE_PRIVATE: '' }],
+    ['/', page, ENV],
+    ['/?share=abc', page, ENV],
+    ['/assets/index-abc.js', { accept: '*/*' }, ENV],
+    ['/api/route', {}, ENV, 'POST'],
+    ['/api/ai', {}, ENV, 'POST'],
+    ['/signin.html', page, ENV],
+    ['/signin.js', {}, ENV],
+    ['/icon-64.png', {}, ENV],
+    ['/api/auth/login', page, ENV],
+    ['/api/auth/callback?code=x', page, ENV],
+    ['/', { ...page, cookie: ok }, ENV],
+    ['/api/route', { cookie: ok }, ENV, 'POST'],
+    ['/', { ...page, cookie: ok }, { ...ENV, ALLOWED_EMAILS: 'other@example.com' }],
+    ['/', { ...page, cookie: ok.replace(/.$/, 'A') }, ENV],
+    ['/', { ...page, cookie: ok }, ENV, 'GET', NOW + 2e9],
+    ['/', { ...page, cookie: 'theme=dark; ' + ok + '; x=1' }, ENV],
+    ['/?auth=denied', page, ENV],
+    ['/?auth=<x>', page, ENV],
+    ['/', page, { SITE_PRIVATE: '1' }],
+  ];
+  it.each(cases)('%s', async (url, headers, env, method = 'GET', now = NOW) => {
+    const local = siteGate({ url, method, headers }, env, now);
+    expect(await asVercel(url, headers, env, method, now)).toEqual(local);
+  });
+  it('the middleware file imports nothing (nothing can fail to load on Vercel)', () => {
+    const src = readFileSync(new URL('../../../middleware.ts', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/^\s*import\s/m);
+    expect(src).not.toMatch(/require\(/);
   });
 });
