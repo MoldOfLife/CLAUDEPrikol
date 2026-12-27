@@ -74,6 +74,28 @@ export async function aiAsk(parts: AiPart[], question: string, lang: string, sig
   return { answer: { found: a.found && quotes.length > 0, answer: String(a.answer ?? ''), quotes }, leftToday: Number(j.leftToday) || 0 };
 }
 
+// ---- ask about the load: the ETA calculation plus the attached rate confirmation ----
+
+export interface LoadAnswer { found: boolean; answer: string; sources: ('trip' | 'document')[]; quotes: AiQuote[] }
+
+/** Ready questions about the load (label in the app language, the question in English). "pay" needs the rate con. */
+export const LOAD_PRESETS = {
+  ontime: 'Will the driver make every appointment? For each stop give the arrival and the appointment, and say which stop is late and by how much.',
+  rests: 'When and where will the driver take stops, the 10-hour rest or the 34-hour restart? Give the time, the mile and the nearest town.',
+  pay: 'What does the rate confirmation say about pay: the rate, lumper, detention, layover, TONU and fines?',
+  summary: 'Summarize this load in a few short lines: the stops with appointments and arrivals, the ETA, the rests on the way and anything important in the rate confirmation.',
+} as const;
+export type LoadPreset = keyof typeof LOAD_PRESETS;
+
+export async function aiLoad(trip: unknown, parts: AiPart[] | null, question: string, lang: string, signal?: AbortSignal): Promise<{ answer: LoadAnswer; leftToday: number }> {
+  const j = await post({ task: 'load', trip, ...(parts?.length ? { parts } : {}), question, lang }, signal);
+  const a = j?.answer;
+  if (!a || typeof a.found !== 'boolean' || typeof a.answer !== 'string') throw new AiError('fail');
+  const quotes: AiQuote[] = (Array.isArray(a.quotes) ? a.quotes : []).filter((q: any) => typeof q?.text === 'string').map((q: any) => ({ text: String(q.text), page: Number(q.page) || 0 }));
+  const sources = (Array.isArray(a.sources) ? a.sources : []).filter((x: unknown): x is 'trip' | 'document' => x === 'trip' || x === 'document');
+  return { answer: { found: a.found && !!a.answer, answer: a.answer, sources, quotes }, leftToday: Number(j.leftToday) || 0 };
+}
+
 const words = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9$]+/g, ' ').trim();
 
 /**

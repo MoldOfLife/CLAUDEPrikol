@@ -8,16 +8,17 @@
  * Nothing from the request (document, text, e-mail, IP) is written to logs or kept.
  *
  * Tasks: "status" (is AI connected, how many requests are left today), "read" (a rate confirmation → fields),
- * "ask" (a question about the document → answer with quotes) and "letter" (facts → a short message to the broker).
+ * "ask" (a question about the document → answer with quotes), "letter" (facts → a short message to the broker)
+ * and "load" (a question about the load: the ETA calculation plus, if attached, the rate confirmation).
  */
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
-import { checkFacts, checkParts, checkQuestion, geminiAsk, geminiLetter, geminiRead, GeminiError, LANGS } from './_lib/gemini.mjs';
+import { checkFacts, checkParts, checkQuestion, checkTrip, geminiAsk, geminiLetter, geminiLoad, geminiRead, GeminiError, LANGS } from './_lib/gemini.mjs';
 
 /** Vercel functions accept at most 4.5 MB per request; documents are shrunk in the page before sending. */
 export const MAX_BODY = 4_000_000;
 export const LIMITS = { perIpMinute: 20, perUserMinute: 6, perUserDay: 60 };
-const TASKS = new Set(['status', 'read', 'ask', 'letter']);
+const TASKS = new Set(['status', 'read', 'ask', 'letter', 'load']);
 
 function counter(/** @type {number} */ max, /** @type {number} */ windowMs) {
   const hit = makeLimiter(max, windowMs);
@@ -83,11 +84,17 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
     }
 
     // the input is checked before anything is counted: a broken request costs no daily use
-    const parts = task === 'letter' ? null : checkParts(body?.parts);
-    const question = task === 'ask' ? checkQuestion(body?.question) : null;
+    // "load": the document is optional, but if one is sent it must be a proper one
+    const noDoc = task === 'load' && (body?.parts === undefined || body?.parts === null);
+    const parts = task === 'letter' || noDoc ? null : checkParts(body?.parts);
+    const question = task === 'ask' || task === 'load' ? checkQuestion(body?.question) : null;
     const lang = typeof body?.lang === 'string' && Object.hasOwn(LANGS, body.lang) ? body.lang : 'en';
     const facts = task === 'letter' ? checkFacts(body?.facts) : null;
-    if (task === 'letter' ? !facts : !parts || (task === 'ask' && !question)) return sendJson(res, 400, { error: 'input' });
+    const tripData = task === 'load' ? checkTrip(body?.trip) : null;
+    const bad = task === 'letter' ? !facts
+      : task === 'load' ? !tripData || !question || (!noDoc && !parts)
+      : !parts || (task === 'ask' && !question);
+    if (bad) return sendJson(res, 400, { error: 'input' });
 
     // every task that reaches Google goes through these two counters first
     if (!userMinute.hit(email, now)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate' }); }
@@ -99,6 +106,7 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
       const leftToday = () => userDay.left(email, now);
       if (task === 'ask') return sendJson(res, 200, { answer: await geminiAsk(parts, question, lang, o), leftToday: leftToday() });
       if (task === 'letter') return sendJson(res, 200, { letter: await geminiLetter(facts, o), leftToday: leftToday() });
+      if (task === 'load') return sendJson(res, 200, { answer: await geminiLoad(tripData, parts, question, lang, o), leftToday: leftToday() });
       return sendJson(res, 200, { reading: await geminiRead(parts, o), leftToday: leftToday() });
     } catch (e) {
       const code = e instanceof GeminiError ? e.code : 'upstream';

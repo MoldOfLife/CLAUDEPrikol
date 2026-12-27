@@ -655,6 +655,15 @@ kbd{font:600 12px/1 var(--font);padding:5px 7px;border:1px solid var(--border2);
 .impAnswer blockquote.unsure{border-left-color:var(--bad)}
 .impAnswer blockquote small{color:var(--badText)}
 .impAnswer blockquote .linkBtn{align-self:flex-start;min-height:32px;padding:0}
+/* ask Gemini about the load: under the ETA */
+.loadAsk{margin:14px 0 0}
+.loadDoc{margin:0;display:flex;gap:8px;align-items:flex-start;font-size:13.5px;color:var(--text2)}
+.loadDoc .ic{flex:none;width:16px;height:16px;margin-top:2px}
+.loadDoc.on{color:var(--good)}
+.loadAnsText{white-space:pre-line}
+.loadAnsFoot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.loadSrc{font-size:12px;font-weight:600;color:var(--text2);background:var(--field2);border-radius:999px;padding:2px 8px}
+.loadAnsFoot .linkBtn{margin-left:auto;min-height:32px;padding:0;gap:6px}
 /* AI wording in the broker message */
 .bkAi{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r1);background:var(--field)}
 .bkAiBtn{align-self:flex-start}

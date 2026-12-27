@@ -11,12 +11,16 @@ const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Impor
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
-import { cumulative, TRUCK_MPH } from './geo';
+import { cumulative, pointAtMiles, TRUCK_MPH } from './geo';
+import { loadTowns, nearestTown, truckLocation } from './nearCity';
+import { durEn, tripFacts } from './tripFacts';
 import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type I18n, type Lang } from './i18n';
 import { Icon } from './icons';
 import { isTouch, RouteMore, routeLine, RouteStep } from './RoutePanel';
 import { checkAppointments } from './apptCheck';
 import { useClosing, usePresence } from './motion';
+import { loadDoc, type LoadDoc } from './loadDoc';
+const LoadAsk = lazy(() => import('./LoadAsk').then((m) => ({ default: m.LoadAsk })));
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
 import { cityState, short } from './PlaceInput';
@@ -376,19 +380,55 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const text = `${load?.number ? `Load ${load.number}: ` : ''}ETA ${formatInTz(calc.r.etaMs, tz.iana, 'en-US')}`;
     void navigator.clipboard?.writeText(text).then(() => say(t.etaCopied), () => say(t.copyFailed));
   }
+  /** The trip in plain English for "Ask Gemini about this load": made only when a question is asked. */
+  async function loadFacts(signal: AbortSignal) {
+    if (!calc) throw new Error('no-eta');
+    const v = verdictOf(calc.r, calc.resting, null, checks);
+    const rest = v.restart ? '34-hour restart' : '10-hour rest';
+    const verdict = v.lateMin !== null ? (v.lateMin > 0 ? `Late by ${durEn(v.lateMin)} (the worst stop)` : 'On time for every appointment')
+      : v.later.length ? `Not enough hours: a ${rest} is needed on the way` : v.finishing ? 'The driver finishes the rest first, then has enough hours' : 'Enough hours, no rest needed on the way';
+    const cycle = vals.cycle.trim() || '70:00';
+    const hours = status === 'drive' ? `The driver is driving now; drive time left ${vals.drive.trim() || '0:00'}, cycle left ${cycle}`
+      : `The driver is ${status === 'sleeper' ? 'in the sleeper berth' : 'off duty'}, resting for ${durEn(restMin)} so far; cycle left ${cycle}`;
+    const st = trip.get();
+    const notes = [
+      'Arrival times do not wait for appointment windows to open: an early arrival is shown as is.',
+      st.source === 'osrm' ? 'The route was built for a car (truck routing was not available): miles and times are approximate.' : '',
+      manual ? 'Miles were typed by hand, not taken from a route.' : '',
+    ].filter(Boolean);
+    // where the rests are: the nearest town at that mile of the route (the towns list is on the device)
+    let near: ((mile: number) => string) | undefined;
+    const rt = st.routes[st.sel];
+    const towns = rt ? await loadTowns().catch(() => null) : null;
+    if (rt && towns) {
+      const cum = cumulative(rt.coords);
+      near = (mile) => {
+        const [lat, lon] = pointAtMiles(rt, cum, mile);
+        const n = nearestTown(lat, lon, towns);
+        return !n ? '' : n.miles < 2 ? `in ${n.town.name}, ${n.town.st}` : `${Math.round(n.miles)} mi from ${n.town.name}, ${n.town.st}`;
+      };
+    }
+    const truck = start ? await truckLocation(start, signal).catch(() => '') : '';
+    return tripFacts({ r: calc.r, checks, placed, tz: tz.iana, nowMs: Date.now(), truck, hours, verdict, load, notes, near });
+  }
   const undoRef = useRef<(() => void) | null>(null);
-  function fillFromImport({ stops, load: info }: { stops: RouteStop[]; load: LoadInfo }) {
+  function fillFromImport({ stops, load: info, doc }: { stops: RouteStop[]; load: LoadInfo; doc: LoadDoc | null }) {
     const before = trip.get();
     const prev = { stops: before.stops, load: before.load };
-    // the truck location stays; old stops and load details are replaced (Undo puts them back)
+    const prevDoc = loadDoc.get();
+    // the truck location stays; old stops, load details and rate con are replaced (Undo puts them back)
     trip.set({ stops, load: info, plan: null, hi: null });
-    undoRef.current = () => trip.set(prev);
+    loadDoc.set(doc);
+    undoRef.current = () => { trip.set(prev); loadDoc.set(prevDoc); };
     setImportIn(null);
     setCalcOn(false); setCalc(null); setFolded({ route: false, hours: false });
     say(t.filled, false, true);
   }
   function newTrip() {
-    undoRef.current = clearRoute();
+    const undoRoute = clearRoute();
+    const prevDoc = loadDoc.get();
+    loadDoc.set(null); // the rate con goes with the trip
+    undoRef.current = () => { undoRoute(); loadDoc.set(prevDoc); };
     setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
     say(t.tripCleared, false, true);
   }
@@ -516,6 +556,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 <section className={`step ${activeStep === 3 ? 'active' : ''}`} aria-label={t.step3}>
                   <div className="stepHead"><span className="stepNum">3</span><h2>{t.step3}</h2></div>
                   <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} checks={checks} />
+                  <Suspense fallback={null}><LoadAsk getFacts={loadFacts} onCopied={() => say(t.copied)} /></Suspense>
                 </section>
               )}
               {showStops && route && <StopsList />}

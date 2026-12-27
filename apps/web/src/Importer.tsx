@@ -14,6 +14,7 @@ import { isTouch } from './RoutePanel';
 import { AiError, aiAsk, aiParts, aiRead, aiStatus, findQuote, formFromAi, mergeForms, PRESETS, type AiCode, type AiPart, type Preset } from './import/ai';
 import { loadAccount } from './account';
 import { useClosing } from './motion';
+import type { LoadDoc } from './loadDoc';
 
 export interface ImportInput { n: number; files?: File[]; text?: string }
 
@@ -24,7 +25,7 @@ type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 
 type Stage = { s: 'pick' } | { s: 'reading'; share: number; ocr: boolean } | { s: 'error'; code: ReadCode } | { s: 'review' };
 
 export function Importer({ input, hasRoute, onFill, onClose }: {
-  input: ImportInput; hasRoute: boolean; onFill: (r: { stops: RouteStop[]; load: LoadInfo }) => void; onClose: () => void;
+  input: ImportInput; hasRoute: boolean; onFill: (r: { stops: RouteStop[]; load: LoadInfo; doc: LoadDoc | null }) => void; onClose: () => void;
 }) {
   const { t, lang } = useI18n();
   const [stage, setStage] = useState<Stage>({ s: 'pick' });
@@ -146,6 +147,23 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
     }
   }
   const asking = asked.some((a) => a.s === 'busy');
+  // "Fill the route": with AI on, the document stays with the trip (in memory) for questions after the ETA
+  const [filling, setFilling] = useState(false);
+  async function fill() {
+    if (!form) return;
+    const r = routeFrom(form, newStopId);
+    let kept: LoadDoc | null = null;
+    const d = docRef.current, src = srcRef.current;
+    if (d && src && ai.s !== 'hidden' && ai.s !== 'signin') {
+      setFilling(true);
+      try {
+        partsRef.current ??= await aiParts(src, d);
+        kept = { parts: partsRef.current, name: src.files?.map((f) => f.name).join(', ') || t.pastedText };
+      } catch { /* too big for AI: the route is filled anyway */ }
+      setFilling(false);
+    }
+    onFill({ ...r, doc: kept });
+  }
   const showSpot = (spot: Spot) => { setSel(spot); setShowDoc(true); };
 
   const aiMsg: Record<AiCode, string> = {
@@ -342,7 +360,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
           <div className="impFoot">
             {hasRoute && <p className="warnLine">{t.replaceWarn}</p>}
             {nDoubt > 0 && <p className="impDoubt"><b className="impCheck"><i aria-hidden="true">!</i>{t.check}</b> {nDoubt}</p>}
-            <button className="primary big" disabled={!form.stops.some((s) => s.address.value.trim() || s.name.value.trim())} onClick={() => onFill(routeFrom(form, newStopId))}>{t.fillRoute}</button>
+            <button className="primary big" disabled={filling || !form.stops.some((s) => s.address.value.trim() || s.name.value.trim())} onClick={() => void fill()} aria-busy={filling}>{filling ? <span className="spin" aria-hidden="true" /> : null}{t.fillRoute}</button>
           </div>
         )}
 
