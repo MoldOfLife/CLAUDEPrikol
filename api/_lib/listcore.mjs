@@ -1,5 +1,5 @@
 /**
- * The shared list, as plain data: the same rules on the server and in the page (no imports, no I/O).
+ * The shared list, as plain data: the same rules on the server and in the page (no I/O, imports only the book of subjects).
  *
  * A list is lines ("blocks"); a line is pieces of text ("runs"). Every piece knows who wrote it, so when Augustin adds
  * to Danu's line both names stay. A piece may be hidden: `w` = who else may see it, `o` = who hid it.
@@ -12,6 +12,8 @@
  * @typedef {{ k: 'set', id: string, after: string|null, t: string, bt?: string, d?: boolean, bd?: boolean, base: Run[]|null, runs: Run[] }
  *   | { k: 'del', id: string, base: Run[] }} Op
  */
+
+import { SUBJECT_BOOK } from './subjectbook.mjs';
 
 export const TYPES = ['p', 'h1', 'h2', 'li', 'ck', 'qt'];
 /** b bold, i italic, s struck, h marker, c red; set by hand: m = this is an e-mail subject, n = this is not one */
@@ -237,44 +239,134 @@ export function checkOps(/** @type {unknown} */ v, /** @type {string[]} */ team,
 }
 
 // ---- e-mail subjects in a line ----
-// The team pastes them as parts with // between:
+// The team pastes them. Its own threads are parts with // between and begin with the numbers (the mask):
 //   Load 70000001 // Order S100001 // Truck 400001 Doe, John Paul // Load Status Update
 //   Order P100001 // Truck 401 // Roe, Richard // Trailer W10001 (Loaded) // Flat tire // Springfield, IL
-// Their own words after it usually stand behind a dash; a breakdown usually ends with the city and the state.
+// What brokers send begins with what they want or with their name, the numbers come later:
+//   MacroPoint Tracking Invite - Load #70000001 // Order #S100001
+//   Echo Global Logistics - Load #70000001 - Rate Confirmation
+// The dispatcher's own words after a subject usually stand behind a dash; a breakdown ends with the city and the state.
+// All the known ones are in subjectbook.mjs. If in doubt, take less: a shorter piece still finds the e-mail, a longer one does not.
 
-const START = /\b(?:load|order|truck|trailer|shipment|po|pro|bol)\s*#?\s*[a-z]{0,4}-?\d[\w-]*\s*\/\//gi;
+const NUM = /\b(?:load|order|truck|trailer|shipment|invoice|po|pro|bol)(?:\s*#\s*|\s+|(?=\d))[a-z]{0,4}-?\d[\w-]*/gi;
 const DASH = /\s[-\u2013\u2014]/g;
 const TOWN = /[^,/]{2,40},\s*([A-Z]{2})\b(?:\s+\d{5}(?:-\d{4})?\b)?/g;
 const STATES = new Set(('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY '
   + 'AB BC MB NB NL NS ON PE QC SK').split(' '));
-const HINT = /\/\/|\b(?:load|order|truck|trailer|re|fwd?|pro|po|bol|shipment|pickup|delivery|update)\b/i;
+const HINT = /\/\/|\b(?:load|order|truck|trailer|re|fwd?|pro|po|bol|shipment|invoice|pickup|delivery|update)\b/i;
 const town = (/** @type {string} */ s) => [...s.matchAll(TOWN)].find((m) => STATES.has(m[1]));
 
+const COMPANY = "(?:[A-Z][\\w&.'-]*\\s+){1,5}(?:LLC|L\\.L\\.C|INC|Inc|CORP|Corp|LTD|Ltd)\\b\\.?";
+const AT_COMPANY = new RegExp(`\\s[-\\u2013\\u2014]\\s+(${COMPANY})`, 'g');
+/** A part behind a dash that still belongs to a broker's subject. */
+const MORE = new RegExp(`^\\s+[-\\u2013\\u2014]\\s+(?:(?:(?:Revised|REVISED|Updated|UPDATED|Signed|SIGNED)\\s+)?(?:Rate Con(?:firmation)?|RATE CON(?:FIRMATION)?|Load Tender|LOAD TENDER|Booking Confirmation|BOOKING CONFIRMATION)\\b|${COMPANY})(?:\\s*\\([^()]*\\))?`);
+/** Words a broker's subject begins with; before a dash nothing else counts, the dispatcher may have written it. */
+const KIND = /\b(?:request|confirmation|rate con|tender|setup|coi|w-?9|invite|alert|needed|required|copy|notice|remittance|cancell?ed load|logistics|freight|brokerage|transportation)\b/i;
+/** Before a colon these are a part of the subject, other words are not: "Watch: ...". */
+const COLON = /\b(?:urgent|alert|notice|update|important|required|attention|reminder)\s*$/i;
+const OWN = /^(?:call|ask|reply|answer|see|watch|find|send|wait|waiting|todo|note|check(?!\s+call)|follow(?!\s*-?up))\s+/i;
+
+const BOOK = Object.values(SUBJECT_BOOK).flat(), OURS = /^(?:load|order|truck|invoice)\s*#?\s*\w*\d/i;
+const longest = (/** @type {string[]} */ l) => [...new Set(l.map((x) => x.trim().toLowerCase()))].sort((x, y) => y.length - x.length);
+/** How our own threads end (Detention Request, Loaded & Rolling) and how the others begin (Status Update Request). */
+const ENDS = longest(BOOK.filter((x) => OURS.test(x) && !town(x)).map((x) => x.slice(x.lastIndexOf('//') + 2)));
+const HEADS = longest(BOOK.filter((x) => !OURS.test(x)).map((x) => x.split(/\s+(?:-|\/\/)\s+/)[0]));
+
 /**
- * Subjects with // : from `a` to `b`, the last part begins at `last`. Not `sure` = nothing says where the subject ends
- * and the last part is long, so it may hold the dispatcher's own words.
+ * The words of a broker before the first number: where they begin in `left` (its length = there are none).
+ * `open` = something before them may belong to the subject too.
+ */
+function head(/** @type {string} */ left, /** @type {boolean} */ mask) {
+  const none = { at: left.length, open: false }, sep = /(\/\/|(?:\s|^)[-\u2013\u2014])\s*$/.exec(left);
+  if (!sep) return none;
+  let to = sep.index, dash = sep[1] !== '//', at = left.length;
+  if (dash && mask) return none; // our own thread begins with its numbers
+  // after Russian words or Re: the subject begins for certain; after a comma or at the start of the line only perhaps
+  let from = 0, clean = false;
+  for (const m of left.slice(0, to).matchAll(/[\u0400-\u04ff]|(?:^|[^\w])(?:re|fwd?)\s*:|[,;!?"\u00ab\u00bb\u201c\u201d\n]|:/gi)) {
+    if (m[0] === ':' && COLON.test(left.slice(from, m.index))) continue;
+    from = m.index + m[0].length;
+    clean = !/^[,;!?]$/.test(m[0]);
+  }
+  for (;;) { // part by part to the left
+    const cut = Math.max(from, ...[...left.slice(from, to).matchAll(/\/\/|\s[-\u2013\u2014](?=\s)/g)].map((m) => from + m.index + m[0].length));
+    const lead = /^[\s.:)/\u2013\u2014-]*/.exec(left.slice(cut, to))?.[0].length ?? 0, seg = left.slice(cut + lead, to).trimEnd();
+    if (!seg) return { at, open: false };
+    let x = 0;
+    if (!(clean && cut === from)) { // the words written like a title, the dispatcher's own ones are before them
+      const words = [...seg.matchAll(/\S+/g)];
+      x = seg.length;
+      for (let i = words.length - 1; i >= 0 && /^[A-Z0-9&/(#[][^\s\u0103\u00e2\u00ee\u0219\u021b\u015f\u0163]*$/.test(words[i][0]); i--) x = words[i].index;
+      const known = HEADS.find((h) => seg.toLowerCase().endsWith(h) && !/\w/.test(seg[seg.length - h.length - 1] ?? ''));
+      if (known) x = Math.min(x, seg.length - known.length);
+      x += (/^[\s&/]*/.exec(seg.slice(x))?.[0].length ?? 0);
+      x += (OWN.exec(seg.slice(x))?.[0].length ?? 0);
+    }
+    const part = seg.slice(x);
+    if (!part || (dash && !KIND.test(part) && !HEADS.includes(part.toLowerCase()))) return { at, open: true };
+    at = cut + lead + x;
+    if (x > 0) return { at, open: true };
+    if (cut === from) return { at, open: false };
+    const s = /(\/\/|\s[-\u2013\u2014])\s*$/.exec(left.slice(0, cut));
+    if (!s) return { at, open: false };
+    to = s.index;
+    dash = s[1] !== '//';
+  }
+}
+
+/** From the first number to the end; `sure` = something says that the subject ends there. */
+function rest(/** @type {string} */ s, /** @type {boolean} */ mask) {
+  let sure = false;
+  const cut = (/** @type {number} */ i) => { s = s.slice(0, i); sure = true; };
+  const lsu = /\bLoad Status Update\b/i.exec(s);
+  if (lsu) cut(lsu.index + lsu[0].length);
+  const own = s.search(/[\u0400-\u04ff]/); // Russian is never in a subject
+  if (own >= 0) cut(own);
+  let more = false;
+  for (const m of s.matchAll(DASH)) {
+    const before = s.slice(0, m.index), t = town(before.slice(before.lastIndexOf('//') + 2)), last = !s.includes('//', m.index);
+    let e = m.index;
+    if (!mask && last) for (let q; (q = MORE.exec(s.slice(e)));) { e += q[0].length; more = true; }
+    // a dash with more parts after it belongs to the subject, unless the city and the state are already there
+    if (last || t) { cut(e); break; }
+  }
+  const trim = () => { s = s.replace(/(?:[\s,;:]|\/\/)+$/, ''); };
+  trim();
+  if (!more) {
+    const at = s.lastIndexOf('//') + 2, end = at < 2 ? 0 : at + (/^\s*/.exec(s.slice(at))?.[0].length ?? 0), l = s.slice(end);
+    const t = town(l), n = /^(?:load|order|shipment|invoice|po|pro|bol)(?:\s*#\s*|\s+|(?=\d))[a-z]{0,4}-?\d[\w-]*(?:\s*\([^()]*\))?/i.exec(l), c = new RegExp(`^${COMPANY}`).exec(l);
+    const k = ENDS.find((x) => l.toLowerCase().startsWith(x) && /^(?:$|\s+[a-z]|[,.;:!](?:\s|$))/.test(l.slice(x.length)));
+    if (n) cut(end + n[0].length); else if (c) cut(end + c[0].length); else if (t) cut(end + t.index + t[0].length); else if (k) cut(end + k.length);
+    trim();
+  }
+  const last = s.lastIndexOf('//') + 2;
+  return { s, last, more, sure: sure || s.slice(last).trim().split(/\s+/).length <= 3 };
+}
+
+/**
+ * The subjects the rules know: from `a` to `b`, the last part begins at `last`. Not `sure` = nothing says where the subject
+ * ends and the last part is long, so it may hold the dispatcher's own words; `open` = it may begin earlier.
  */
 export function chains(/** @type {string} */ text) {
-  const from = [...text.matchAll(START)].map((m) => m.index).filter((i) => !/\/\/\s*$/.test(text.slice(0, i)));
-  return from.flatMap((a, n) => {
-    let s = text.slice(a, from[n + 1] ?? text.length), sure = false;
-    const cut = (/** @type {number} */ i) => { s = s.slice(0, i); sure = true; };
-    const lsu = /\bLoad Status Update\b/i.exec(s);
-    if (lsu) cut(lsu.index + lsu[0].length);
-    const own = s.search(/[\u0400-\u04ff]/); // Russian is never in a subject
-    if (own >= 0) cut(own);
-    for (const m of s.matchAll(DASH)) {
-      const before = s.slice(0, m.index), t = town(before.slice(before.lastIndexOf('//') + 2));
-      // a dash with more parts after it belongs to the subject, unless the city and the state are already there
-      if (!s.includes('//', m.index) || t) { cut(m.index); break; }
-    }
-    const end = s.lastIndexOf('//') + 2, t = town(s.slice(end));
-    if (t) cut(end + t.index + t[0].length);
-    s = s.replace(/(?:[\s,;:]|\/\/)+$/, '');
-    const last = s.lastIndexOf('//') + 2;
-    if (last < 2) return [];
-    return [{ a, b: a + s.length, last: a + last, sure: sure || s.slice(last).trim().split(/\s+/).length <= 3 }];
+  const ids = [...text.matchAll(NUM)].map((m) => {
+    const e = m.index + m[0].length;
+    // the number is followed by //, a name may stand between: Truck 401 Roe, Al //
+    return { i: m.index, e, firm: false, parts: /^(?:\s+[A-Z(][\w.,'()-]*){0,6}\s*\/\//.test(text.slice(e, e + 120)), in: /\/\/\s*$/.test(text.slice(0, m.index)) };
   });
+  const firms = [...text.matchAll(AT_COMPANY)].map((m) => ({ i: m.index + m[0].length - m[1].length, e: m.index + m[0].length, firm: true, parts: false, in: false }));
+  /** @type {{ a: number, b: number, last: number, sure: boolean, open: boolean }[]} */
+  const out = [];
+  let from = 0;
+  for (const x of [...ids, ...firms].sort((p, q) => p.i - q.i)) {
+    if (x.i < from) continue;
+    const s = text.slice(x.i, ids.find((y) => y.i > x.i && y.parts && !y.in)?.i ?? text.length), mask = /^(?:load|order)\b[^/]*\/\/.*?\btruck\s*#?\s*\d/i.test(s);
+    const h = head(text.slice(from, x.i), mask), a = from + h.at, r = x.firm ? { s: text.slice(x.i, x.e), last: 1, more: false, sure: true } : rest(s, mask);
+    if (a === x.i && (x.firm || !(r.more || r.last >= 2))) continue;
+    const b = x.i + r.s.length;
+    out.push({ a, b, last: x.i + Math.max(r.last, 1), sure: r.sure, open: h.open });
+    from = b;
+  }
+  return out;
 }
 
 /** Did somebody say by hand where the subjects of this line are? Then nobody guesses any more. */
@@ -283,16 +375,16 @@ export const byHand = (/** @type {Block} */ b) => b.r.some((r) => /[mn]/.test(r.
 /** Is there something in the line that may be a subject the rules do not know? Then the AI looks at it. */
 export function needsAi(/** @type {string} */ text) {
   let rest = '', at = 0;
-  for (const c of chains(text)) if (c.sure) { rest += `${text.slice(at, c.a)} `; at = c.b; }
+  for (const c of chains(text)) if (c.sure && !c.open) { rest += `${text.slice(at, c.a)} `; at = c.b; }
   rest += text.slice(at);
-  return rest.trim().length >= 12 && /\d{4,}/.test(rest) && HINT.test(rest);
+  return rest.trim().length >= 12 && /\d{4,}/.test(rest) && (HINT.test(rest) || KIND.test(rest));
 }
 /** The part of a line everybody may see: hidden text never goes to the AI. */
 export const openText = (/** @type {Block} */ b) => toRuns(toChars(b.r.filter((r) => !r.w)).map((x) => ({ ...x, f: '', by: '' }))).map((r) => r.s).join('');
 
 /**
  * Places of the subjects in the text: what people marked by hand, then the rules, then what the AI found elsewhere.
- * Inside a subject with // the AI may only say where the last part ends: it tends to stop too early.
+ * Inside a subject with // the AI may only say where the last part ends (it tends to stop too early) and where an open one begins.
  * @param {string} text @param {string[]} [found] @param {Run[]} [runs] @returns {[number, number][]}
  */
 export function subjectSpans(text, found = [], runs = []) {
@@ -312,7 +404,10 @@ export function subjectSpans(text, found = [], runs = []) {
   /** @type {[number, number][]} */
   const ai = [];
   for (const s of found) for (let i = text.indexOf(s); s && i >= 0; i = text.indexOf(s, i + s.length)) ai.push([i, i + s.length]);
-  for (const c of chains(text)) add(c.a, (c.sure ? undefined : ai.find(([x, y]) => x < c.last && y > c.last && y <= c.b))?.[1] ?? c.b, c.b);
+  for (const c of chains(text)) {
+    const from = c.open ? ai.find(([x, y]) => x < c.a && y > c.a && !taken.some(([, q]) => q > x && q <= c.a))?.[0] : undefined;
+    add(from ?? c.a, (c.sure ? undefined : ai.find(([x, y]) => x < c.last && y > c.last && y <= c.b))?.[1] ?? c.b, c.b);
+  }
   for (const [a, b] of ai) add(a, b);
   return out.sort((a, b) => a[0] - b[0]);
 }

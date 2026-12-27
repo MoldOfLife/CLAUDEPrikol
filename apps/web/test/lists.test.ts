@@ -9,6 +9,8 @@ import { memoryStore, redisStore, sealer, storeEnv } from '../../../api/_lib/lis
 import { makeLists, personOf } from '../../../api/lists.mjs';
 // @ts-ignore plain JS modules
 import { cleanSubjects } from '../../../api/_lib/gemini.mjs';
+// @ts-ignore plain JS modules
+import { SUBJECT_BOOK } from '../../../api/_lib/subjectbook.mjs';
 
 type R = { s: string; f?: string; by: string; w?: string; o?: string };
 const no = () => false;
@@ -101,6 +103,7 @@ describe('e-mail subjects', () => {
   it('others go to the AI, plain notes do not', () => {
     expect(needsAi('Load 70000001 // Order S100001 // Delivery appointment проверить')).toBe(false); // Russian ends it
     expect(needsAi('PO 88121 - Dallas - POD needed')).toBe(true);
+    expect(needsAi('Highway Identity Alert - 61250080 проверить')).toBe(true); // no Load and no Order in it
     expect(needsAi('позвонить водителю в 06:30')).toBe(false);
     expect(needsAi('телефон 3125550172 звонить ночью')).toBe(false);
     const s = 'Load 70000001 // Order S100001 // POD needed проверить';
@@ -135,6 +138,34 @@ describe('e-mail subjects', () => {
     const ion = mergeRuns(plain, plain, [{ s: 'Срочно: ', by: 'ion' }, ...plain], 'ion', () => true);
     expect(by(mergeRuns(ion, plain, runs, 'olga', () => true))).toEqual([text.slice(0, end)]);
     expect(by([{ s: text, f: 'n', by: 'danu' }])).toEqual([]);
+  });
+  it('every subject of the book is found whole, whatever stands around it', () => {
+    const all = Object.values(SUBJECT_BOOK).flat();
+    expect(all.length).toBeGreaterThan(30);
+    for (const s of all) for (const t of [s, `Следить: ${s} - ждём ответ`, `ответить на ${s} до 9 утра`, `${s} - call the broker`, `Re: ${s}`]) {
+      expect(cut(t)).toEqual([s]);
+      expect(needsAi(t)).toBe(false);
+    }
+  });
+  it("a broker's subject begins with his words, our own thread with its numbers", () => {
+    const l = 'Load #70000003 // Order #S100003', ours = 'Load 70000003 // Order S100003 // Truck 400003 Poe, Ann';
+    expect(cut(`Status Update Request // ${l} и CANCELLED LOAD - ${l}`)).toEqual([`Status Update Request // ${l}`, `CANCELLED LOAD - ${l}`]);
+    expect(cut(`call the broker about Status Update Request // ${l}`)).toEqual([`Status Update Request // ${l}`]);
+    expect(cut(`Echo Global Logistics - Status Update Request // ${l}`)).toEqual([`Echo Global Logistics - Status Update Request // ${l}`]);
+    expect(cut(`ответить на status update request // ${l}`)).toEqual([`status update request // ${l}`]);
+    for (const own of ['Срочно', 'Check', 'Urgent']) expect(cut(`${own} - ${ours} // Load Status Update`)).toEqual([`${ours} // Load Status Update`]);
+    expect(cut(`${ours} // Detention Request call the broker back`)).toEqual([`${ours} // Detention Request`]);
+    expect(cut(`${l} call the broker back in the morning`)).toEqual([l]);
+  });
+  it('a doubtful beginning: the short one until the AI says more', () => {
+    const l = 'Load #70000003 // Order #S100003';
+    expect(needsAi(`TQL - ${l}`)).toBe(true);
+    expect(cut(`TQL - ${l}`)).toEqual([l]);
+    expect(cut(`TQL - ${l}`, [`TQL - ${l}`])).toEqual([`TQL - ${l}`]);
+    expect(cut(`Call Broker - ${l}`, [l])).toEqual([l]);
+  });
+  it('plain notes with a number stay plain', () => {
+    for (const s of ['Load 70000003 - rate confirmation нужен', 'Truck 400003 is at the shop, load 70000003 late', 'позвонить по Load 70000003 в 6 утра', 'Project44 // спросить', 'Rate Con for Load 70000003 is wrong - ask']) expect(cut(s)).toEqual([]);
   });
   it('the AI answer counts only if it stands in the note letter for letter', () => {
     expect(cleanSubjects({ found: [{ note: 0, subject: 'PO 88121 - Dallas' }, { note: 0, subject: 'PO 99999 - Dallas' }, { note: 7, subject: 'PO 88121 - Dallas' }] }, ['x PO 88121 - Dallas y'])).toEqual([['PO 88121 - Dallas']]);
