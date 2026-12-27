@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-ignore plain JS modules
 import { authConfig, seal } from '../../../api/_lib/auth.mjs';
@@ -312,5 +313,15 @@ describe('/api/lists', () => {
     const box = sealer('x'.repeat(40)), l = box.lock('list001', { a: 1 });
     expect([box.open('list001', l), box.open('list002', l), sealer('y'.repeat(40)).open('list001', l)]).toEqual([{ a: 1 }, null, null]);
     expect(storeEnv({ KV_REST_API_URL: 'http://x.com', KV_REST_API_TOKEN: 't' })).toBeNull();
+  });
+});
+
+describe('styles', () => {
+  // the menu loads all pages at once, so a name used twice spoils the other page (it did: .grip, the sheet of the phone calculator)
+  it('the list and the menu do not restyle the calculator', () => {
+    const names = (css: string) => new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].flatMap((m) => m[1].split(',')).flatMap((x) => /^\s*\.([\w-]+)/.exec(x)?.[1] ?? []));
+    const read = (f: string) => names(readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')), calc = read('styles.css');
+    expect(calc.has('grip')).toBe(true);
+    for (const f of ['lists/lists.css', 'home.css']) expect([...read(f)].filter((x) => calc.has(x))).toEqual([]);
   });
 });

@@ -17,6 +17,8 @@ const MD = /^(##|#|-|\*|\[ ?\]|>) /;
 const css = (id: string) => (/^[a-z]+$/.test(id) ? `by-${id}` : 'by-x');
 type Span = [number, number];
 const kind = (c: string | undefined) => (!c || /\s/.test(c) ? 0 : /[\p{L}\p{N}]/u.test(c) ? 1 : 2);
+/** How near to the end of a subject the pointer must be for the grip: px into the subject and px outside it. */
+const INTO = 10, OUT = 5;
 /** The nearest place where a word or a sign begins or ends: nobody has to hit the very letter. */
 function snap(t: string, o: number) {
   for (let d = 0; d <= t.length; d++) for (const x of [o + d, o - d]) if (x >= 0 && x <= t.length && (x === 0 || x === t.length || kind(t[x - 1]) !== kind(t[x]))) return x;
@@ -35,10 +37,9 @@ export class Editor {
   private off: (() => void)[] = [];
   private closed = false;
   private over: Element | null = null; // the eye under the pointer
-  private grips = [0, 1].map((n) => { const g = document.createElement('i'); g.className = `grip g${n}`; g.hidden = true; return g; });
-  private near: { ln: HTMLElement; b: Block; span: Span } | null = null; // the subject the grips stand at
+  private grips = [0, 1].map((n) => { const g = document.createElement('i'); g.className = `subGrip g${n}`; g.hidden = true; return g; });
+  private near: { ln: HTMLElement; b: Block; span: Span; n: number } | null = null; // the subject and its end the grip stands at
   private dragging = false;
-  private gripT = 0;
   private drawn = new WeakMap<Element, Block>(); // what a line shows, so that untouched lines cost nothing
 
   constructor(readonly el: HTMLElement, public me: string, private h: Hooks) {
@@ -71,18 +72,16 @@ export class Editor {
       g.title = h.grip;
       el.parentElement?.append(g);
       on(g, 'mousedown', (e: MouseEvent) => e.preventDefault());
-      on(g, 'mouseenter', () => window.clearTimeout(this.gripT));
-      on(g, 'mouseleave', () => this.away());
-      on(g, 'pointerdown', (e: PointerEvent) => { e.preventDefault(); this.drag(n); });
+      on(g, 'mouseleave', () => { if (!this.dragging) this.hideGrips(); });
+      on(g, 'pointerdown', (e: PointerEvent) => { e.preventDefault(); if (e.button === 0) this.drag(n, e); });
     });
     on(el, 'mousemove', (e: MouseEvent) => {
-      const s = (e.target as HTMLElement).closest<HTMLElement>('.subj');
-      if (s && !e.buttons) this.reach(s); else this.away();
+      this.reach(e);
       const x = (e.target as HTMLElement).closest<HTMLElement>('.eye'), r = x ? [...x.getClientRects()].pop() : undefined;
       const w = x ? parseFloat(getComputedStyle(x).paddingRight) : 0;
       this.look(x && r && e.clientX >= r.right - w && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom ? x : null, r, w);
     });
-    on(el, 'mouseleave', () => { this.look(null); this.away(); });
+    on(el, 'mouseleave', (e: MouseEvent) => { this.look(null); if (!this.dragging && !this.grips.includes(e.relatedTarget as HTMLElement)) this.hideGrips(); });
     if (el.parentElement) on(el.parentElement, 'scroll', () => this.look(null));
     on(document, 'selectionchange', () => { if (el.contains(getSelection()?.anchorNode ?? null)) this.tell(); });
   }
@@ -94,28 +93,32 @@ export class Editor {
   }
 
   // ---- the edges of a subject: pull one to say by hand where the subject begins or ends ----
-  private reach(s: HTMLElement) {
-    window.clearTimeout(this.gripT);
-    this.gripT = 0;
-    const ln = s.closest<HTMLElement>('.ln'), b = this.blocks.find((x) => x.id === ln?.dataset.id);
-    if (this.dragging || this.closed || !ln || !b) return;
-    const span = this.spans(b).find((x) => String(x[0]) === s.dataset.n);
-    if (!span) return;
-    this.near = { ln, b, span };
-    this.setGrips(ln);
+  /** Only the end next to the pointer gets its grip, and only while the pointer is there: else the text is just light blue. */
+  private reach(e: MouseEvent) {
+    if (this.dragging) return;
+    const ln = (e.target as HTMLElement).closest<HTMLElement>('.ln');
+    if (ln && !this.closed && !e.buttons) for (const s of ln.querySelectorAll<HTMLElement>('.subj')) {
+      const all = [...s.getClientRects()].filter((r) => r.width > 0);
+      const n = [all[0], all[all.length - 1]].findIndex((r, k) => {
+        const into = r && (k ? r.right - e.clientX : e.clientX - r.left);
+        return r && into >= -OUT && into <= INTO && e.clientY >= r.top && e.clientY <= r.bottom;
+      });
+      if (n < 0) continue;
+      const b = this.blocks.find((x) => x.id === ln.dataset.id), span = b && this.spans(b).find((x) => String(x[0]) === s.dataset.n);
+      if (!b || !span) break;
+      this.near = { ln, b, span, n };
+      return this.setGrips(ln);
+    }
+    if (this.near) this.hideGrips();
   }
   /** The text was drawn again: the grips stay if the subject is still there. */
   private keepGrips() {
     if (!this.near) return;
-    const { ln, span } = this.near, b = this.blocks.find((x) => x.id === ln.dataset.id);
+    const { ln, span, n } = this.near, b = this.blocks.find((x) => x.id === ln.dataset.id);
     const now = this.dragging ? span : b && this.spans(b).find((x) => x[0] === span[0]);
     if (!b || !now || !ln.isConnected) return this.hideGrips();
-    if (!this.dragging) this.near = { ln, b, span: now };
+    if (!this.dragging) this.near = { ln, b, span: now, n };
     this.setGrips(ln);
-  }
-  private away() {
-    if (this.gripT || this.dragging || !this.near) return;
-    this.gripT = window.setTimeout(() => { this.gripT = 0; if (!this.dragging) this.hideGrips(); }, 350);
   }
   private hideGrips() { this.near = null; this.el.querySelectorAll('.subj.near').forEach((s) => s.classList.remove('near')); this.grips.forEach((g) => { g.hidden = true; }); }
   /** The grips stand in the scrolling paper, so they move with the text. */
@@ -126,9 +129,9 @@ export class Editor {
     const all = [...s.getClientRects()].filter((r) => r.width > 0), at = paper.getBoundingClientRect();
     [all[0], all[all.length - 1]].forEach((r, n) => {
       const g = this.grips[n];
-      g.hidden = !r;
-      if (!r) return;
-      g.style.left = `${(n ? r.right : r.left) - at.left + paper.scrollLeft}px`;
+      g.hidden = !r || n !== this.near?.n;
+      if (g.hidden) return;
+      g.style.left = `${(n ? r.right - INTO : r.left - OUT) - at.left + paper.scrollLeft}px`;
       g.style.top = `${r.top - at.top + paper.scrollTop}px`;
       g.style.height = `${r.height}px`;
     });
@@ -143,11 +146,11 @@ export class Editor {
     const at = p ? this.pos(p.offsetNode, p.offset) : q ? this.pos(q.startContainer, q.startOffset) : null;
     return at && this.el.children[at.i] === ln ? at.o : null;
   }
-  private drag(n: number) {
+  private drag(n: number, from: PointerEvent) {
     const was = this.near;
     if (!was || this.closed) return;
     const { ln, b, span } = was, t = textOf(b.r), stop = new AbortController(), o = { signal: stop.signal };
-    let now: Span = span;
+    let now: Span = span, moved = false;
     this.dragging = true;
     document.documentElement.classList.add('gripping');
     const end = (keep: boolean) => {
@@ -163,6 +166,8 @@ export class Editor {
       if (!e.buttons) return end(true);
       const cur = this.blocks.find((q) => q.id === b.id);
       if (!cur || textOf(cur.r) !== t) return end(false); // someone has just changed this very line
+      moved ||= Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 3;
+      if (!moved) return;
       const p = this.spot(ln, e.clientX, e.clientY);
       if (p === null) return;
       let [x, y] = span;
@@ -171,11 +176,18 @@ export class Editor {
       while (y > x + 1 && /[\s/]/.test(t[y - 1])) y--;
       if (x === now[0] && y === now[1]) return;
       now = [x, y];
-      this.near = { ln, b, span: now };
+      this.near = { ln, b, span: now, n };
       this.paint(ln, this.marked(b, now), b.r[0]?.by);
       this.setGrips(ln);
     }, o);
-    window.addEventListener('pointerup', () => end(true), o);
+    window.addEventListener('pointerup', (e) => {
+      end(true);
+      if (moved) return;
+      // only a click: on the subject it copies, right beside it the cursor goes there, as if there were no grip
+      const s = ln.querySelector<HTMLElement>(`.subj[data-n="${span[0]}"]`), p = this.spot(ln, e.clientX, e.clientY);
+      if (s && [...s.getClientRects()].some((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) this.h.copy(s.textContent ?? '', s.getBoundingClientRect());
+      else if (p !== null) { const i = this.blocks.findIndex((x) => x.id === b.id); this.el.focus(); this.place({ i, o: p }); }
+    }, o);
     window.addEventListener('pointercancel', () => end(false), o);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape') end(false); }, o);
   }
@@ -216,7 +228,7 @@ export class Editor {
     if (done) this.commit(next, s);
     return done;
   }
-  destroy() { window.clearTimeout(this.gripT); this.grips.forEach((g) => g.remove()); this.look(null); this.off.forEach((f) => f()); this.el.replaceChildren(); }
+  destroy() { this.grips.forEach((g) => g.remove()); this.look(null); this.off.forEach((f) => f()); this.el.replaceChildren(); }
 
   // ---- drawing ----
   load(blocks: Block[]) { this.past = []; this.future = []; this.blocks = blocks; this.fill(); this.draw(); }
