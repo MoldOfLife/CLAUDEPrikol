@@ -121,10 +121,16 @@ export function BrokerSheet({ etaMs, tzId, truck, to, final, onClose, onCopied }
 
   useEscape(() => { if (aiState.s === 'busy') { aiAbort.current?.abort(); setAiState({ s: 'idle' }); } else onClose(); });
 
-  const subject = `${kind === 'late' ? 'Late update' : 'ETA update'}${dest ? ` – ${dest}` : ''}`;
-  const enc = encodeURIComponent;
+  // one big button: copy, then it says "Copied" for a moment
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
   async function copy() {
-    try { await navigator.clipboard.writeText(text); onCopied(); } catch { window.prompt(t.copy, text); }
+    try { await navigator.clipboard.writeText(text); } catch { window.prompt(t.copy, text); return; }
+    onCopied();
+    setCopied(true);
+    window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopied(false), 1800);
   }
 
   // Rendered on <body> so nothing on the page (the map card) can sit above it.
@@ -191,12 +197,9 @@ export function BrokerSheet({ etaMs, tzId, truck, to, final, onClose, onCopied }
             <label className="field bkText"><span className="lbl">{t.bkMessage}{edited && aiState.s !== 'done' && <em> · {t.bkEdited}</em>}</span>
               <textarea value={text} rows={8} onChange={(e) => { setText(e.target.value); setEdited(true); if (aiState.s === 'done') setAiState({ s: 'idle' }); }} /></label>
 
-            <div className="bkSend">
-              <button className="primary" onClick={copy}><Icon name="copy" />{t.copy}</button>
-              <a className="bkBtn tg" href={`https://t.me/share/url?url=%20&text=${enc(text)}`} target="_blank" rel="noreferrer"><Icon name="message" />Telegram</a>
-              <a className="bkBtn wa" href={`https://wa.me/?text=${enc(text)}`} target="_blank" rel="noreferrer"><Icon name="message" />WhatsApp</a>
-              <a className="bkBtn em" href={`mailto:?subject=${enc(subject)}&body=${enc(text)}`}><Icon name="message" />Email</a>
-            </div>
+            <button className={`primary big bkCopy${copied ? ' done' : ''}`} onClick={copy} disabled={!text.trim()} aria-live="polite">
+              <Icon name={copied ? 'check' : 'copy'} />{copied ? t.bkCopied : t.copy}
+            </button>
           </div>
         )}
       </div>

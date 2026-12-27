@@ -397,10 +397,8 @@ details.more>*:not(summary){margin:6px 0}
 .bkZones{display:flex;gap:6px;flex-wrap:wrap}
 .bkZones button{min-height:38px;border-radius:99px;font-size:13px}
 .bkZones button.on{background:var(--accent);border-color:var(--accent);color:var(--onAccent)}
-.bkSend{display:flex;gap:8px;flex-wrap:wrap}
-.bkSend>*{flex:1 1 120px}
-.bkBtn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--tap);border:1px solid var(--border);border-radius:var(--r1);background:var(--field);color:var(--text);text-decoration:none;font-weight:600;padding:0 12px}
-.bkBtn:hover{background:var(--field2)}
+.bkCopy{width:100%;min-height:52px;font-size:16px;gap:10px;transition:background-color .2s,border-color .2s,color .2s}
+button.bkCopy.done,button.bkCopy.done:hover{background:var(--good);border-color:var(--good);color:#06240f}
 
 /* ---- toast ---- */
 .toastWrap{position:fixed;z-index:60;left:50%;transform:translateX(-50%);top:calc(12px + var(--safeT));pointer-events:none}
