@@ -88,18 +88,14 @@
 .by{box-shadow:inset 0 -2px 0 var(--who)}
 /* an e-mail subject: marked by itself, blue under the pointer, a click copies it */
 .subj{border-bottom:1px dotted var(--text3);border-radius:4px;transition:background-color .15s,color .15s}
-.liText .subj:hover,.liText .subj.near{background:rgba(59,130,246,.28);border-bottom-color:var(--route);color:#93C5FD;cursor:pointer}
-.subj:hover .r,.subj.near .r{color:inherit;background-color:transparent}
+.liText .subj:hover,.liText .subj.near{background:rgba(59,130,246,.18);border-bottom-color:var(--route);cursor:pointer}
 .liText .subj:has(.fm){border-bottom-style:solid}
-/* the grips at the ends of a subject: pull to correct it by hand */
-.grip{position:absolute;z-index:5;width:18px;margin-left:-9px;cursor:ew-resize;touch-action:none;animation:gripIn .18s var(--easeOut)}
-.grip::before{content:"";position:absolute;left:7.5px;top:0;bottom:0;width:3px;border-radius:3px;background:var(--route)}
-.grip::after{content:"";position:absolute;left:3px;width:12px;height:12px;border-radius:50%;background:var(--route);transition:transform .15s}
-.grip.g0::after{top:-8px}.grip.g1::after{bottom:-8px}
-.grip:hover::after{transform:scale(1.3)}
+/* the grip at the end of a subject next to the pointer: a thin line, the place to take it is a little wider (INTO and OUT in editor.ts) */
+.subGrip{position:absolute;z-index:5;width:15px;cursor:ew-resize;touch-action:none}
+.subGrip::before{content:"";position:absolute;top:1px;bottom:1px;width:3px;border-radius:2px;background:var(--route)}
+.subGrip.g0::before{left:3.5px}.subGrip.g1::before{right:3.5px}
 .gripping,.gripping *{cursor:ew-resize!important;user-select:none}
-.gripping .grip{pointer-events:none}
-@keyframes gripIn{from{opacity:0;transform:scaleY(.4)}}
+.gripping .subGrip{pointer-events:none}
 .liTip{position:fixed;z-index:60;transform:translate(-50%,calc(-100% - 8px));background:var(--route);color:#fff;font-size:14px;font-weight:650;padding:5px 12px;border-radius:99px;pointer-events:none;animation:tipIn .25s var(--easeOut)}
 .eyeTip{border-radius:12px;padding:8px 14px;background:#2A2A2E;border:1px solid var(--border2);line-height:1.5;font-weight:500;white-space:nowrap}
 .eyeTip b{font-weight:700}
