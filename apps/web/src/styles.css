@@ -750,3 +750,34 @@ details[open]::details-content{block-size:auto;opacity:1}
 .tripView{display:contents}
 .tripView[hidden]{display:none}
 input[type=checkbox]{accent-color:var(--accent)}
+
+/* ---- the after-hours shifts: one line from 00:00 to 00:00 for every person ---- */
+.shNow{display:flex;flex-direction:column;gap:3px;background:var(--field);border:1px solid var(--border);border-radius:var(--r2);padding:12px 14px}
+.shNow b{font-size:19px;line-height:1.3}
+.shDays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:4px}
+.shDays button{position:relative;padding:0;min-height:44px;font-size:14px;font-weight:600;color:var(--text2);background:var(--field)}
+.shDays button:hover{color:var(--text)}
+.shDays button.on{background:var(--accent);border-color:var(--accent);color:var(--onAccent)}
+.shDays button[aria-current]::after{content:"";position:absolute;bottom:5px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor}
+.shLine{padding-top:4px}
+.shAxis{display:flex;justify-content:space-between;font-size:12px;color:var(--text2);height:18px}
+.shAxis span{width:0;display:flex;justify-content:center}
+.shAxis span:first-child{justify-content:flex-start}
+.shAxis span:last-child{justify-content:flex-end}
+.shLine ul{list-style:none;margin:0;padding:0}
+.shLine li{padding:9px 0;animation:rise var(--dur3) var(--easeOut) both}
+.shLine li>div:first-child{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.shLine li b{font-size:15px}
+.shLine li i{font-style:normal;font-size:11.5px;font-weight:700;line-height:18px;padding:0 7px;border-radius:99px;background:var(--accent);color:var(--onAccent)}
+.shLine li .num{margin-left:auto;font-size:13px;color:var(--text2);white-space:nowrap}
+.shTrack{position:relative;height:10px;border-radius:99px;background:var(--field2)}
+.shTrack span{position:absolute;top:0;bottom:0;border-radius:99px;background:var(--accentHi);transform-origin:left;animation:shGrow .42s var(--sheetEase) both}
+.shLine .live .shTrack span{background:var(--accent)}
+.shLine .past b{color:var(--text2)}
+.shLine .past .shTrack span,.shLine .desk .shTrack span{background:var(--border2)}
+.shLine .desk b{color:var(--text2);font-weight:600}
+.shLine .desk.live .shTrack span{background:var(--text3)}
+/* the time now: a thin mark on every line, dark around it so that it shows on a white bar too */
+.shTrack em{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;border-radius:2px;background:var(--text);box-shadow:0 0 0 2px var(--panel)}
+@keyframes shGrow{from{transform:scaleX(0)}}
+@media (max-width:350px){.phead .chipBtn{padding:0 8px}.phead .iconBtn{width:34px}.brand{gap:7px}}

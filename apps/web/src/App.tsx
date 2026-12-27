@@ -25,6 +25,7 @@ import { loadDoc, type LoadDoc } from './loadDoc';
 const LoadAsk = lazy(() => import('./LoadAsk').then((m) => ({ default: m.LoadAsk })));
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
+import { ShiftView } from './ShiftView';
 import { cityState, short } from './PlaceInput';
 import { trafficZones } from './traffic';
 import { DEFAULT_TRUCK, type TruckSpec } from './routing';
@@ -38,7 +39,7 @@ import { useTripEffects } from './tripEffects';
 import { signOut, takeAuthResult, useAccount } from './account';
 
 type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
-type View = 'trip' | 'saved' | 'settings';
+type View = 'trip' | 'shift' | 'saved' | 'settings';
 type Snap = 'peek' | 'half' | 'full';
 
 const ls = {
@@ -535,8 +536,11 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <div><b>HOS ETA</b><span className="num">{formatTimeInTz(now, tz.iana, locale)}</span></div>
           </div>
           <nav className="headBtns" aria-label="HOS ETA">
-            <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}>
-              <Icon name="save" /><span>{t.saved}</span>{saved.length > 0 && <span className="count num">{saved.length}</span>}
+            <button className={`chipBtn ${view === 'shift' ? 'on' : ''}`} onClick={() => { setView(view === 'shift' ? 'trip' : 'shift'); if (!wide && view !== 'shift') setSnap('full'); }}
+              aria-pressed={view === 'shift'}><Icon name="team" /><span>{t.shift}</span></button>
+            <button className={`chipBtn ${view === 'saved' ? 'on' : ''}`} onClick={() => setView(view === 'saved' ? 'trip' : 'saved')} aria-pressed={view === 'saved'}
+              title={t.saved} aria-label={saved.length ? `${t.saved}: ${saved.length}` : t.saved}>
+              <Icon name="save" />{saved.length > 0 && <span className="count num">{saved.length}</span>}
             </button>
             <button className={`iconBtn ${view === 'settings' ? 'on' : ''}`} onClick={() => setView(view === 'settings' ? 'trip' : 'settings')}
               aria-pressed={view === 'settings'} title={t.settings} aria-label={t.settings}><Icon name="settings" /></button>
@@ -547,7 +551,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <button className="nextLoad" onClick={nextLoad} title={keyHint(t.nextLoad, 'N', isTouch())}><Icon name="plus" />{t.nextLoad}</button>
 
         <div className="pbody" ref={bodyRef}>
-          {/* the trip stays mounted under Saved / Settings: typed text, answers and the rate con survive a language change */}
+          {/* the trip stays mounted under Shift / Saved / Settings: typed text, answers and the rate con survive a language change */}
           <div className="tripView" hidden={view !== 'trip'}>
               <Step n={1} title={t.step1} summary={routeSummary} folded={folded.route} active={activeStep === 1}
                 onOpen={() => setFolded((f) => ({ ...f, route: false }))}>
@@ -617,6 +621,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               )}
               {showStops && route && <StopsList />}
           </div>
+          {view === 'shift' && <ShiftView now={now} onBack={() => setView('trip')} />}
           {view === 'saved' && (
             <SavedView saved={saved} tz={tz.iana} onBack={() => setView('trip')}
               onDelete={(id) => deleteSaved((s) => s.id === id)} onDeleteOrder={(o) => deleteSaved((s) => sameOrder(s.order, o))}
