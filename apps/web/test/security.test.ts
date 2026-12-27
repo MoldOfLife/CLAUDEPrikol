@@ -100,8 +100,11 @@ describe('/api/census proxy', () => {
     expect(clientKey(req, false)).toBe('9.9.9.9');
     expect(clientKey(req, true)).toBe('5.6.7.8');
   });
-  it('handler: only GET, bad input 400 without details, nosniff', async () => {
-    expect((await call('POST', '/api/census?a=1 Main St')).statusCode).toBe(405);
+  it('handler: only GET (and the JSON county POST), bad input 400 without details, nosniff', async () => {
+    expect((await call('PUT', '/api/census?a=1 Main St')).statusCode).toBe(405);
+    // POST is the county lookup: never from another site, never without JSON (see nearCity.test.ts)
+    expect((await call('POST', '/api/census?a=1 Main St', '10.0.0.4')).statusCode).toBe(403);
+    expect((await call('POST', '/api/census', '10.0.0.4', { 'sec-fetch-site': 'same-origin' })).statusCode).toBe(415);
     const r = await call('GET', '/api/census?a=%3Cscript%3E', '10.0.0.2');
     expect(r.statusCode).toBe(400);
     expect(r.body).toBe('{"error":"input"}');
