@@ -3,7 +3,8 @@ import type { AiPart } from './import/ai';
 
 /**
  * The rate confirmation of the current trip, for questions about the load after the ETA is calculated.
- * Kept in memory only (never saved, gone on reload or "New trip") and sent to Gemini only when a question is asked.
+ * Kept in memory only (never saved; gone on reload, Next Load or when the order is deleted) and sent to Gemini
+ * only when a question is asked.
  */
 export interface LoadDoc { parts: AiPart[]; name: string }
 

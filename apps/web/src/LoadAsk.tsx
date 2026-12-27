@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from './i18n';
 import { Icon } from './icons';
 import { loadAccount } from './account';
-import { AiError, aiLoad, aiStatus, LOAD_PRESETS, type AiCode, type AiQuote, type LoadPreset } from './import/ai';
+import { canRetry, AiError, aiLoad, aiStatus, LOAD_PRESETS, type AiCode, type AiQuote, type LoadPreset } from './import/ai';
 import { useLoadDoc } from './loadDoc';
+import { localDates } from './localDates';
 import type { TripFacts } from './tripFacts';
 
-type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 'error'; code: AiCode }
+type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 'error'; code: AiCode; ask: string }
   | { id: number; q: string; s: 'done'; found: boolean; answer: string; sources: ('trip' | 'document')[]; quotes: AiQuote[] };
 
 /**
@@ -14,7 +15,7 @@ type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 
  * the HOS plan) and the rate con if one was uploaded for this trip. Shown only when signed in and AI is on.
  */
 export function LoadAsk({ getFacts, onCopied }: { getFacts: (signal: AbortSignal) => Promise<TripFacts>; onCopied: () => void }) {
-  const { t, lang } = useI18n();
+  const { t, lang, locale } = useI18n();
   const doc = useLoadDoc();
   const [left, setLeft] = useState<number | null>(null);
   const [asked, setAsked] = useState<Asked[]>([]);
@@ -47,9 +48,9 @@ export function LoadAsk({ getFacts, onCopied }: { getFacts: (signal: AbortSignal
       const { answer, leftToday } = await aiLoad(facts, doc?.parts ?? null, question, lang, signal);
       if (signal.aborted) return;
       setLeft(leftToday);
-      put({ id, q: label, s: 'done', ...answer });
+      put({ id, q: label, s: 'done', ...answer, answer: localDates(answer.answer, locale) });
     } catch (e) {
-      if (!signal.aborted) put({ id, q: label, s: 'error', code: e instanceof AiError ? e.code : 'fail' });
+      if (!signal.aborted) put({ id, q: label, s: 'error', code: e instanceof AiError ? e.code : 'fail', ask: question });
     }
   }
   const msg: Record<AiCode, string> = {
@@ -80,6 +81,9 @@ export function LoadAsk({ getFacts, onCopied }: { getFacts: (signal: AbortSignal
           <b>{a.q}</b>
           {a.s === 'busy' && <span className="impAiBusy"><span>{t.loadAskBusy}</span><progress /></span>}
           {a.s === 'error' && <span className="warnLine">{msg[a.code]}</span>}
+          {a.s === 'error' && canRetry(a.code) && (
+            <button type="button" className="linkBtn" disabled={busy} onClick={() => { setAsked((l) => l.filter((x) => x.id !== a.id)); void ask(a.ask, a.q); }}><Icon name="retry" />{t.retry}</button>
+          )}
           {a.s === 'done' && !a.found && <span>{t.loadNotFound}</span>}
           {a.s === 'done' && a.found && (
             <>

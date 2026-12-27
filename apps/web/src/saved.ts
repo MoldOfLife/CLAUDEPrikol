@@ -42,3 +42,23 @@ export function persistSaved(list: SavedEta[]) {
 
 export const newId = () =>
   (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+export const sameOrder = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+// ---- which saved order the trip on the screen is (survives a reload, like the route itself) ----
+
+const TRIP_KEY = 'trip.order';
+export interface TripOrder { order: string; route: string }
+/** The addresses of the stops, to see that the route is still that order's. */
+export const addressesOf = (stops: { place: { label: string; sub: string } | null }[]) => stops.map((s) => (s.place ? `${s.place.label}|${s.place.sub}` : '')).join('\n');
+export const tripOrder = {
+  get(): TripOrder | null {
+    try {
+      const j = JSON.parse(localStorage.getItem(TRIP_KEY) ?? 'null');
+      return j && typeof j.order === 'string' && typeof j.route === 'string' ? { order: j.order, route: j.route } : null;
+    } catch { return null; }
+  },
+  set(v: TripOrder | null) {
+    try { if (v) localStorage.setItem(TRIP_KEY, JSON.stringify(v)); else localStorage.removeItem(TRIP_KEY); } catch { /* ignore */ }
+  },
+};

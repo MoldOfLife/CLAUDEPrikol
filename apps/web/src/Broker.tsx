@@ -159,8 +159,8 @@ export function BrokerSheet({ etaMs, tzId, truck, to, final, onClose, onCopied }
               <button className="bkBack" onClick={() => { setKind(null); setEdited(false); }} aria-label={t.bkBack} title={t.bkBack}><Icon name="back" /></button>
               <span className={`bkTag ${kind}`}>{kind === 'late' ? t.bkLate : t.bkOnTime}</span>
               <div className="bkSwitch">
-                <button className={kind === 'late' ? 'on late' : ''} onClick={() => { setKind('late'); setEdited(false); }}>Late</button>
-                <button className={kind === 'ontime' ? 'on ontime' : ''} onClick={() => { setKind('ontime'); setEdited(false); }}>On time</button>
+                <button className={kind === 'late' ? 'on late' : ''} onClick={() => { setKind('late'); setEdited(false); }}>{t.bkLate}</button>
+                <button className={kind === 'ontime' ? 'on ontime' : ''} onClick={() => { setKind('ontime'); setEdited(false); }}>{t.bkOnTime}</button>
               </div>
             </div>
 

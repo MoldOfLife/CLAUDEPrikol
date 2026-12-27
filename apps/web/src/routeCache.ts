@@ -98,9 +98,13 @@ export function storePut(kind: string, key: string, v: unknown, ttlMs: number, m
   } catch { /* storage full or off: memory still works */ }
 }
 
-/** Tests and "reset": forget everything. */
-export function clearCaches() {
+/**
+ * Forget everything: the order is deleted (its addresses, entries, miles and routes are kept here), and in tests.
+ * `stop`: requests still on their way are cancelled too, so a late answer cannot bring the old data back.
+ */
+export function clearCaches(stop = false) {
   mem.clear();
+  if (stop) flights.forEach((f) => f.ac.abort());
   flights.clear();
   try {
     const keys: string[] = [];

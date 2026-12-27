@@ -11,7 +11,8 @@ import type { LoadInfo } from './trip';
 import { lowerForOcr, parseRateCon, type Spot } from './import/rateCon';
 import { readFiles, readText, ReadError, release, type ReadCode, type ReadResult } from './import/read';
 import { isTouch } from './RoutePanel';
-import { AiError, aiAsk, aiParts, aiRead, aiStatus, findQuote, formFromAi, mergeForms, PRESETS, type AiCode, type AiPart, type Preset } from './import/ai';
+import { Icon } from './icons';
+import { canRetry, AiError, aiAsk, aiParts, aiRead, aiStatus, findQuote, formFromAi, mergeForms, PRESETS, type AiCode, type AiPart, type Preset } from './import/ai';
 import { loadAccount } from './account';
 import { useClosing } from './motion';
 import type { LoadDoc } from './loadDoc';
@@ -20,7 +21,7 @@ export interface ImportInput { n: number; files?: File[]; text?: string }
 
 type Ai = { s: 'hidden' } | { s: 'signin' } | { s: 'ready'; left: number } | { s: 'busy' } | { s: 'done'; left: number } | { s: 'error'; code: AiCode; left?: number };
 /** One question and its answer; quotes carry their place in the document when it was found there. */
-type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 'error'; code: AiCode }
+type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 'error'; code: AiCode; ask: string }
   | { id: number; q: string; s: 'done'; found: boolean; answer: string; quotes: { text: string; page: number; spot: Spot | null }[] };
 type Stage = { s: 'pick' } | { s: 'reading'; share: number; ocr: boolean } | { s: 'error'; code: ReadCode } | { s: 'review' };
 
@@ -87,8 +88,16 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
     else { abort.current?.abort(); drop(); setStage({ s: 'pick' }); }
   }, [input.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // closing: stop reading, free pictures, forget everything
-  useEffect(() => () => { abort.current?.abort(); release(docRef.current); docRef.current = null; }, []);
+  // closing: stop reading (here and at the AI), free pictures, forget everything; nothing late may fill the route
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      abort.current?.abort(); aiAbort.current?.abort(); askAbort.current.abort();
+      release(docRef.current); docRef.current = null; srcRef.current = null; partsRef.current = null;
+    };
+  }, []);
 
   useEffect(() => { boxRef.current?.focus(); }, []);
 
@@ -143,7 +152,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
       setAiLeft(leftToday);
       put({ id, q: label, s: 'done', found: answer.found, answer: answer.answer, quotes: answer.quotes.map((x) => ({ ...x, spot: findQuote(d.lines, x.text, x.page) })) });
     } catch (e) {
-      if (!signal.aborted) put({ id, q: label, s: 'error', code: e instanceof AiError ? e.code : 'fail' });
+      if (!signal.aborted) put({ id, q: label, s: 'error', code: e instanceof AiError ? e.code : 'fail', ask: question });
     }
   }
   const asking = asked.some((a) => a.s === 'busy');
@@ -160,6 +169,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
         partsRef.current ??= await aiParts(src, d);
         kept = { parts: partsRef.current, name: src.files?.map((f) => f.name).join(', ') || t.pastedText };
       } catch { /* too big for AI: the route is filled anyway */ }
+      if (gone.current) return; // closed while the document was being prepared
       setFilling(false);
     }
     onFill({ ...r, doc: kept });
@@ -172,7 +182,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
 
   // the window fades out first; the document is dropped when it is gone
   const [closing, closeLater] = useClosing(() => { drop(); onClose(); });
-  const close = () => { abort.current?.abort(); aiAbort.current?.abort(); askAbort.current.abort(); closeLater(); };
+  const close = () => { gone.current = true; abort.current?.abort(); aiAbort.current?.abort(); askAbort.current.abort(); closeLater(); };
   // a reading in progress: Esc cancels it first
   useEscape(() => {
     if (stage.s === 'reading') { abort.current?.abort(); setStage({ s: 'pick' }); }
@@ -234,7 +244,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
           <h2 id="imp-title">{t.importTitle}</h2>
           <button className="iconBtn" onClick={close} aria-label={t.close} title={t.close}>×</button>
         </div>
-        {sent ? <p className="impLocal sent">{t.aiSent}</p> : <p className="impLocal"><i aria-hidden="true">🔒</i>{t.importLocal}</p>}
+        {sent ? <p className="impLocal sent">{t.aiSent}</p> : <p className="impLocal"><Icon name="lock" />{t.importLocal}</p>}
 
         {stage.s === 'pick' && (
           <div className="impPick">
@@ -298,6 +308,9 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
                       <b>{a.q}</b>
                       {a.s === 'busy' && <span className="impAiBusy"><span>{t.askBusy}</span><progress /></span>}
                       {a.s === 'error' && <span className="warnLine">{aiMsg[a.code]}</span>}
+                      {a.s === 'error' && canRetry(a.code) && (
+                        <button type="button" className="linkBtn" disabled={asking} onClick={() => { setAsked((l) => l.filter((x) => x.id !== a.id)); void ask(a.ask, a.q); }}><Icon name="retry" />{t.retry}</button>
+                      )}
                       {a.s === 'done' && !a.found && <span>{t.askNotFound}</span>}
                       {a.s === 'done' && a.found && <span className="impAnsText">{a.answer}</span>}
                       {a.s === 'done' && a.quotes.map((x, i) => (

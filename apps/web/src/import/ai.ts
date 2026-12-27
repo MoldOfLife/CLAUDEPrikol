@@ -7,6 +7,7 @@ import type { Appt } from '../apptTime';
 import { emptyField, type Field, type Form, type FormStop, blankStop } from './fill';
 import type { ReadResult } from './read';
 import type { Line, Spot } from './rateCon';
+import { cleanText } from '../safe';
 
 export interface AiStop {
   type: 'pickup' | 'delivery'; name: string; address: string; date: string; timeFrom: string; timeTo: string;
@@ -19,18 +20,31 @@ export interface AiReading {
 export type AiCode = 'signin' | 'off' | 'rate' | 'day' | 'busy' | 'size' | 'fail';
 export class AiError extends Error { constructor(public code: AiCode) { super(code); } }
 
+/** Is it worth asking the same thing again? (not when signed out, over today's limit, or too big) */
+export const canRetry = (c: AiCode) => c === 'busy' || c === 'fail' || c === 'rate';
+
 /** Base64 of all pieces together stays under this (Vercel takes 4.5 MB per request). */
 export const MAX_SEND = 3_600_000;
 
+/** The server gives up after 50 s; if even that does not come, the page stops waiting. */
+export const WAIT_MS = 65_000;
+
 async function post(body: unknown, signal?: AbortSignal): Promise<any> {
-  let r: Response;
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, WAIT_MS);
+  let r: Response, j: any;
   try {
-    r = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+    r = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
+    j = await r.json().catch(() => null);
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new AiError('fail');
+    throw new AiError(ac.signal.aborted ? 'busy' : 'fail');
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
-  const j = await r.json().catch(() => null);
   if (r.ok) return j;
   const err = String(j?.error ?? '');
   throw new AiError(r.status === 401 ? 'signin' : r.status === 503 ? 'off' : r.status === 413 ? 'size'
@@ -45,10 +59,25 @@ export async function aiStatus(signal?: AbortSignal): Promise<{ ready: boolean; 
   } catch { return null; }
 }
 
+/** What the server sent, checked once more before it gets into the form: known fields, short plain text, real stops only. */
+export function okReading(r: any): AiReading | null {
+  if (!r || !Array.isArray(r.stops)) return null;
+  const s = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v, max) : '');
+  return {
+    loadNumber: s(r.loadNumber, 40), rate: s(r.rate, 40), miles: s(r.miles, 8).replace(/\D/g, ''), broker: s(r.broker, 120), brokerContact: s(r.brokerContact, 80),
+    brokerPhone: s(r.brokerPhone, 40), brokerEmail: s(r.brokerEmail, 120), weight: s(r.weight, 40), commodity: s(r.commodity, 120), trailer: s(r.trailer, 60),
+    stops: r.stops.slice(0, 12).filter((x: any) => x?.type === 'pickup' || x?.type === 'delivery').map((x: any): AiStop => ({
+      type: x.type, name: s(x.name, 120), address: s(x.address, 200), date: s(x.date, 10), timeFrom: s(x.timeFrom, 5), timeTo: s(x.timeTo, 5),
+      fcfs: x.fcfs === true, whenText: s(x.whenText, 120), ref: s(x.ref, 60), phone: s(x.phone, 40),
+    })),
+  };
+}
+
 export async function aiRead(parts: AiPart[], signal?: AbortSignal): Promise<{ reading: AiReading; leftToday: number }> {
   const j = await post({ task: 'read', parts }, signal);
-  if (!j?.reading || !Array.isArray(j.reading.stops)) throw new AiError('fail');
-  return { reading: j.reading as AiReading, leftToday: Number(j.leftToday) || 0 };
+  const reading = okReading(j?.reading);
+  if (!reading) throw new AiError('fail');
+  return { reading, leftToday: Number(j.leftToday) || 0 };
 }
 
 // ---- ask the document ----

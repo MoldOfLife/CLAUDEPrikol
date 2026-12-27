@@ -2,7 +2,9 @@
 :root{
   --bg:#0A0A0B;--panel:#121214;--field:#1A1A1D;--field2:#222226;--border:#2A2A2F;--border2:#3A3A41;
   --text:#F4F4F5;--text2:#A1A1AA;--text3:#8A8A93;
-  --accent:#FFB020;--accentHi:#FFC04D;--onAccent:#0A0A0B;
+  /* black and white: the accent is white with black text; red Next Load is the only bright colour */
+  --accent:#F4F4F5;--accentHi:#D4D4D8;--onAccent:#0A0A0B;
+  --next:#DC2626;--nextHi:#B91C1C;
   --good:#22C55E;--goodBg:rgba(34,197,94,.12);
   --bad:#EF4444;--badText:#F87171;--badBg:rgba(239,68,68,.12);
   --route:#3B82F6;--routeText:#60A5FA;
@@ -94,7 +96,25 @@ button.big{min-height:52px;font-size:16px;width:100%}
 .brand b{font-size:15px}
 .brand span{font-size:12.5px;color:var(--text2)}
 .headBtns{display:flex;align-items:center;gap:4px}
-.pbody{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:4px 16px 16px;scroll-padding-bottom:90px}
+.pbody{flex:1;overflow-y:scroll;overscroll-behavior:contain;padding:4px 16px 16px;scroll-padding-bottom:90px}
+/* panel scrollbar: thin, round, black and white; its space is always kept (overflow-y:scroll,
+   which older Safari knows too), so nothing shifts when it appears.
+   Chrome, Edge and Safari draw it from ::-webkit-scrollbar; Firefox (no such selector) from scrollbar-color. */
+/* with a mouse only: phones keep their own scrollbar over the content */
+@media (pointer:fine){
+  .pbody::-webkit-scrollbar{width:10px;height:10px}
+  .pbody::-webkit-scrollbar-track,.pbody::-webkit-scrollbar-corner{background:transparent}
+  .pbody::-webkit-scrollbar-thumb{background-color:rgba(244,244,245,.16);border:3px solid transparent;border-radius:99px;background-clip:padding-box;min-height:40px}
+  .pbody:hover::-webkit-scrollbar-thumb{background-color:rgba(244,244,245,.3)}
+  .pbody::-webkit-scrollbar-thumb:hover{background-color:rgba(244,244,245,.55)}
+  .pbody::-webkit-scrollbar-thumb:active{background-color:rgba(244,244,245,.72)}
+  /* the scrollbar's 10 px come out of the right padding: the fields end where the buttons above and below do */
+  @supports selector(::-webkit-scrollbar){.pbody{padding-right:6px}}
+}
+@supports not selector(::-webkit-scrollbar){
+  .pbody{scrollbar-width:thin;scrollbar-color:rgba(244,244,245,.22) transparent;transition:scrollbar-color var(--dur2)}
+  .pbody:hover{scrollbar-color:rgba(244,244,245,.45) transparent}
+}
 .pfoot{flex:none;display:flex;gap:10px;align-items:center;padding:10px 16px calc(10px + var(--safeB));border-top:1px solid var(--border);background:var(--panel);position:relative}
 .calcBtn{flex:1;min-height:52px;font-size:16px}
 .shell.narrow>.pfoot{position:absolute;z-index:12;left:0;right:0;bottom:0}
@@ -140,6 +160,11 @@ select{appearance:none;-webkit-appearance:none;padding-right:28px;background-ima
 
 /* ---- route editor ---- */
 .stopsEd{display:flex;flex-direction:column;gap:8px}
+/* the destination slides in under the truck field: the height grows smoothly, nothing below jumps */
+.reveal{display:grid;grid-template-rows:0fr;opacity:0;margin-top:-8px;transition:grid-template-rows .22s cubic-bezier(.35,.05,.2,1),opacity .22s cubic-bezier(.35,.05,.2,1),margin-top .22s cubic-bezier(.35,.05,.2,1)}
+.reveal.open{grid-template-rows:1fr;opacity:1;margin-top:0}
+.revealIn{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:8px}
+.reveal.settled .revealIn{overflow:visible}
 .stopRow{display:flex;gap:6px;align-items:flex-start}
 .stopRow .placeInput{flex:1}
 .kBadge{flex:none;width:var(--tap);height:var(--tap);min-height:var(--tap);padding:0;border-radius:var(--r1);font-weight:800;font-size:13px;background:var(--field);color:var(--text);display:grid;place-items:center}
@@ -195,12 +220,15 @@ select{appearance:none;-webkit-appearance:none;padding-right:28px;background-ima
 .rpVal b{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:84px;text-align:center}
 .rpVal b small{font-size:13px;color:var(--text2);margin-left:2px;font-weight:600}
 .rpBtn{width:var(--tap);padding:0;border-radius:50%;font-size:20px;line-height:1}
-.rpTrack{--p:0%;position:relative;height:32px;display:flex;align-items:center}
+.rpRow{display:flex;align-items:center;gap:12px}
+.rpRow .rpField{flex:none;width:68px;min-height:40px;padding:0 6px;text-align:center;font-weight:600;border-radius:var(--r1)}
+.rpRow .rpField[aria-invalid=true]{border-color:var(--bad)}
+.rpTrack{--k:0;flex:1;min-width:0;position:relative;height:32px;display:flex;align-items:center}
 .rpTrack::before{content:"";position:absolute;left:0;right:0;height:4px;border-radius:99px;background:var(--border2)}
-.rpFill{position:absolute;left:0;height:4px;width:var(--p);border-radius:99px;background:var(--text2)}
-.rpMark{position:absolute;top:4px;width:2px;height:10px;background:var(--text3);transform:translateX(-1px)}
+.rpFill{position:absolute;left:0;height:4px;width:calc(11px + (100% - 22px) * var(--k,0));border-radius:99px;background:var(--text2)}
+.rpMark{position:absolute;left:calc(11px + (100% - 22px) * var(--k,0));top:4px;width:2px;height:10px;background:var(--text3);transform:translateX(-1px)}
 .rpMark span{position:absolute;top:14px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--text2);font-style:normal}
-.rpTrack input{position:relative;width:100%;margin:0;height:32px;padding:0;border:0;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer}
+.rpTrack input{position:relative;width:100%;margin:0;height:32px;padding:0;border:0;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;touch-action:pan-y}
 .rpTrack input::-webkit-slider-runnable-track{height:32px;background:transparent}
 .rpTrack input::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:5px;border-radius:50%;background:var(--text);border:3px solid var(--bg)}
 .rpTrack input::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--text);border:3px solid var(--bg)}
@@ -311,7 +339,7 @@ details.more>*:not(summary){margin:6px 0}
 /* ---- truck art (colours via classes: CSP allows no inline styles) ---- */
 .truckSide{display:block;width:100%;height:auto}
 .tTrailer{fill:#D4D4D8}.tLine{stroke:#A1A1AA;stroke-width:1;fill:none}.tDark{fill:#3F3F46}
-.tCab{fill:var(--accent)}.tGlass{fill:#1E293B}.tStack{fill:#A1A1AA}.tLamp{fill:#FDE68A}
+.tCab{fill:var(--accent)}.tGlass{fill:#1E293B}.tStack{fill:#A1A1AA}.tLamp{fill:#FFFFFF}
 .tTire{fill:#18181B;stroke:#52525B;stroke-width:1}.tHub{fill:#71717A}.tSpoke{stroke:#D4D4D8;stroke-width:1}
 .truckSide.loading{width:84px;flex:none}
 .truckSide.loading .wh>*{transform-box:fill-box;transform-origin:center}
@@ -353,7 +381,8 @@ details.more>*:not(summary){margin:6px 0}
 
 /* ---- saved / settings ---- */
 .group{display:flex;flex-direction:column;gap:8px;padding:10px 0;border-top:1px solid var(--border)}
-.gh{display:flex;justify-content:space-between;align-items:baseline}
+.gh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.gh button{margin-left:auto;min-height:34px;padding:0 10px;font-size:13px}
 .gh b{font-size:16px}
 .entry{display:flex;flex-direction:column;gap:6px;padding:8px 0 8px 12px;border-left:2px solid var(--border2)}
 .entry.latest{border-left-color:var(--text)}
@@ -436,7 +465,7 @@ button.bkCopy.done,button.bkCopy.done:hover{background:var(--good);border-color:
 .stopsBtn b{font-weight:700}
 .mapTruck{width:18px;height:46px;transform:scale(.8);filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
 .truckTop{width:18px;height:46px;display:block}
-.pin-a{width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--onAccent);display:grid;place-items:center;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:grab}
+.pin-a{width:38px;height:38px;border-radius:50%;background:#0A0A0B;color:#FFFFFF;display:grid;place-items:center;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:grab}
 .pin-a .ic{width:20px;height:20px;stroke-width:2}
 .pin-b{position:relative;width:32px;height:42px;cursor:grab;filter:drop-shadow(0 2px 4px rgba(0,0,0,.6))}
 .pin-b svg{width:32px;height:42px;display:block}
@@ -465,7 +494,7 @@ button.bkCopy.done,button.bkCopy.done:hover{background:var(--good);border-color:
 .maplibregl-ctrl-group button:hover{background:var(--field)!important}
 .maplibregl-ctrl button .maplibregl-ctrl-icon{filter:invert(1) brightness(1.4)}
 .maplibregl-ctrl-attrib{background:rgba(18,18,20,.85)!important;color:var(--text2);font-size:11px}
-.maplibregl-ctrl-attrib a{color:var(--text2)!important}
+.maplibregl-ctrl-attrib a,.maplibregl-ctrl-attrib-inner{color:var(--text2)!important}
 .maplibregl-ctrl-attrib-button{filter:invert(1);min-height:24px;background-color:transparent!important}
 .maplibregl-ctrl-attrib.maplibregl-compact{background:var(--panel)!important;min-height:24px}
 .maplibregl-ctrl-scale{background:rgba(18,18,20,.8)!important;color:var(--text2)!important;border-color:var(--text2)!important}
@@ -564,7 +593,7 @@ button.ghost{background:transparent;font-weight:600}
 .impHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .impHead h2{margin:0;font-size:18px}
 .impLocal{margin:-6px 0 0;font-size:13px;color:var(--text2);display:flex;gap:6px;align-items:center}
-.impLocal i{font-style:normal}
+.impLocal .ic{width:15px;height:15px;flex:none}
 .impPick p,.impErr p,.impBusy p{margin:0 0 12px;color:var(--text2)}
 .impErr p{color:var(--badText)}
 .impPickBtns{display:flex;gap:8px;flex-wrap:wrap}
@@ -697,7 +726,7 @@ details::details-content{block-size:0;overflow:hidden;opacity:0;transition:block
 details[open]::details-content{block-size:auto;opacity:1}
 /* buttons that matter lift a little under the mouse */
 @media (hover:hover){
-  button.primary:hover:not(:disabled){box-shadow:0 6px 18px rgba(255,176,32,.22)}
+  button.primary:hover:not(:disabled){box-shadow:0 6px 18px rgba(255,255,255,.14)}
   .chips button:hover:not(:disabled){border-color:var(--text2)}
 }
 /* the verdict and status colours change gently */
@@ -707,3 +736,13 @@ details[open]::details-content{block-size:auto;opacity:1}
 .pin-b.drop{transform-origin:50% 100%}
 .maplibregl-popup.map-tip{animation:fade var(--dur1) var(--easeOut)}
 @keyframes pinDrop{0%{transform:translateY(-22px) scale(.55);opacity:0}55%{opacity:1}}
+
+/* Next Load: the one bright button, right under the site name, on every screen */
+.nextLoad{flex:none;margin:12px 16px 6px;width:calc(100% - 32px);min-height:46px;background:var(--next);border-color:var(--next);color:#FFFFFF;font-weight:800;font-size:15.5px;letter-spacing:.02em;text-transform:uppercase;gap:8px;box-shadow:0 4px 14px rgba(220,38,38,.28)}
+.nextLoad:hover{background:var(--nextHi);border-color:var(--nextHi)}
+.nextLoad .ic{stroke-width:2.4}
+.nextLoad:focus-visible{outline-color:#FFFFFF}
+.shell.narrow .nextLoad{min-height:44px;margin:8px 16px 4px}
+.tripView{display:contents}
+.tripView[hidden]{display:none}
+input[type=checkbox]{accent-color:var(--accent)}
