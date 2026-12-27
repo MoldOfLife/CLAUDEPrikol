@@ -16,6 +16,7 @@ import { DICTS, fmtDuration, I18nCtx, initialLang, LANGS, LOCALE, useI18n, type 
 import { Icon } from './icons';
 import { isTouch, RouteMore, routeLine, RouteStep } from './RoutePanel';
 import { checkAppointments } from './apptCheck';
+import { useClosing, usePresence } from './motion';
 import { StopsList } from './StopsList';
 import { ResultView, splitZone, verdictOf } from './ResultView';
 import { cityState, short } from './PlaceInput';
@@ -240,6 +241,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [saveFx, setSaveFx] = useState<'' | 'shake' | 'saved'>('');
   const [broker, setBroker] = useState(false);
   const toast = useTrip((s) => s.toast);
+  // the toast slides away instead of vanishing
+  const { shown: toastShown, leaving: toastLeaving } = usePresence(toast);
   const [toastOpen, setToastOpen] = useState(false);
   const [toastUndo, setToastUndo] = useState(false);
   const say = (text: string, openSaved = false, undo = false) => {
@@ -555,9 +558,9 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           onClose={() => setBroker(false)} onCopied={() => say(t.bkCopied)} />
       )}
       <div className="toastWrap" aria-live="polite">
-        {toast && (
-          <div className="toast" role="status">
-            <span>{toast}</span>
+        {toastShown && (
+          <div className={`toast${toastLeaving ? ' leaving' : ''}`} role="status">
+            <span>{toastShown}</span>
             {toastOpen && <button onClick={() => { setView('saved'); trip.set({ toast: null }); if (!wide) setSnap('full'); }}>{t.open}</button>}
             {toastUndo && <button onClick={() => { undoRef.current?.(); undoRef.current = null; trip.set({ toast: null }); }}>{t.undo}</button>}
           </div>
@@ -668,13 +671,14 @@ function SaveSheet(p: { etaLabel: string; recent: string[]; initial: string; onS
   const [order, setOrder] = useState(p.initial);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
-  useEscape(p.onClose);
+  const [closing, close] = useClosing(p.onClose);
+  useEscape(close);
   const ok = order.trim().length > 0;
   return (
-    <div className="overlay" onClick={p.onClose}>
+    <div className={`overlay${closing ? ' closing' : ''}`} onClick={close}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="save-title" onClick={(e) => e.stopPropagation()}>
         <div className="dlgHead"><h2 id="save-title">{t.saveThisEta}</h2>
-          <button className="iconBtn" onClick={p.onClose} aria-label={t.close} title={t.close}><Icon name="close" /></button></div>
+          <button className="iconBtn" onClick={close} aria-label={t.close} title={t.close}><Icon name="close" /></button></div>
         <div className="sheetEta num">{p.etaLabel}</div>
         <label className="field">
           <span className="lbl">{t.order}</span>
@@ -833,7 +837,8 @@ const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(n
 /** The shortcut list (also opened from Settings). */
 function KeysHelp({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
-  useEscape(onClose);
+  const [closing, close] = useClosing(onClose);
+  useEscape(close);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   const label: Record<string, string> = {
@@ -842,11 +847,11 @@ function KeysHelp({ onClose }: { onClose: () => void }) {
   };
   const mac = isMac();
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className={`overlay${closing ? ' closing' : ''}`} onClick={close}>
       <div className="dialog keysDlg" role="dialog" aria-modal="true" aria-labelledby="keys-title" onClick={(e) => e.stopPropagation()}>
         <div className="impHead">
           <h2 id="keys-title">{t.keysTitle}</h2>
-          <button ref={ref} className="iconBtn" onClick={onClose} aria-label={t.close} title={t.close}>×</button>
+          <button ref={ref} className="iconBtn" onClick={close} aria-label={t.close} title={t.close}>×</button>
         </div>
         <dl className="keysList">
           {KEY_LIST.map((k) => (

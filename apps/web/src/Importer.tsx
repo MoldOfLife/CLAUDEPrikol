@@ -13,6 +13,7 @@ import { readFiles, readText, ReadError, release, type ReadCode, type ReadResult
 import { isTouch } from './RoutePanel';
 import { AiError, aiAsk, aiParts, aiRead, aiStatus, findQuote, formFromAi, mergeForms, PRESETS, type AiCode, type AiPart, type Preset } from './import/ai';
 import { loadAccount } from './account';
+import { useClosing } from './motion';
 
 export interface ImportInput { n: number; files?: File[]; text?: string }
 
@@ -151,7 +152,9 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
     signin: t.aiErrSignin, off: t.aiErrOff, rate: t.aiErrRate, day: t.aiErrDay, busy: t.aiErrBusy, size: t.aiErrSize, fail: t.aiErrFail,
   };
 
-  const close = () => { abort.current?.abort(); aiAbort.current?.abort(); askAbort.current.abort(); drop(); onClose(); };
+  // the window fades out first; the document is dropped when it is gone
+  const [closing, closeLater] = useClosing(() => { drop(); onClose(); });
+  const close = () => { abort.current?.abort(); aiAbort.current?.abort(); askAbort.current.abort(); closeLater(); };
   // a reading in progress: Esc cancels it first
   useEscape(() => {
     if (stage.s === 'reading') { abort.current?.abort(); setStage({ s: 'pick' }); }
@@ -207,7 +210,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
   const nDoubt = form ? doubtful(form) : 0;
 
   return (
-    <div className="overlay imp" onClick={close}>
+    <div className={`overlay imp${closing ? ' closing' : ''}`} onClick={close}>
       <div className={`dialog impDlg${stage.s === 'review' ? ' review' : ''}`} role="dialog" aria-modal="true" aria-labelledby="imp-title" tabIndex={-1} ref={boxRef} onClick={(e) => e.stopPropagation()}>
         <div className="impHead">
           <h2 id="imp-title">{t.importTitle}</h2>

@@ -9,6 +9,7 @@ import type { Place } from './geo';
 import { truckLocation } from './nearCity';
 import { AiError, aiLetter, aiStatus, type AiCode } from './import/ai';
 import { loadAccount } from './account';
+import { useClosing } from './motion';
 import type { ApptCheck } from './apptCheck';
 
 type Kind = 'late' | 'ontime';
@@ -51,6 +52,7 @@ export function BrokerSheet({ etaMs, tzId, truck, to, final, onClose, onCopied }
   final: ApptCheck | null;
 }) {
   const { t } = useI18n();
+  const [closing, close] = useClosing(onClose);
   const [kind, setKind] = useState<Kind | null>(null);
   // the nearest town to the truck (never raw coordinates); typing in the field takes over
   const [loc, setLoc] = useState('');
@@ -119,7 +121,7 @@ export function BrokerSheet({ etaMs, tzId, truck, to, final, onClose, onCopied }
     signin: t.aiErrSignin, off: t.aiErrOff, rate: t.aiErrRate, day: t.aiErrDay, busy: t.aiErrBusy, size: t.aiErrSize, fail: t.aiErrFail,
   };
 
-  useEscape(() => { if (aiState.s === 'busy') { aiAbort.current?.abort(); setAiState({ s: 'idle' }); } else onClose(); });
+  useEscape(() => { if (aiState.s === 'busy') { aiAbort.current?.abort(); setAiState({ s: 'idle' }); } else close(); });
 
   // one big button: copy, then it says "Copied" for a moment
   const [copied, setCopied] = useState(false);
@@ -135,10 +137,10 @@ export function BrokerSheet({ etaMs, tzId, truck, to, final, onClose, onCopied }
 
   // Rendered on <body> so nothing on the page (the map card) can sit above it.
   return createPortal(
-    <div className="overlay" onClick={onClose}>
+    <div className={`overlay${closing ? ' closing' : ''}`} onClick={close}>
       <div className="sheet broker" role="dialog" aria-modal="true" aria-label={t.bkOpen} onClick={(e) => e.stopPropagation()}>
         <div className="grab" />
-        <button className="iconBtn sheetClose" onClick={onClose} aria-label={t.close} title={t.close}><Icon name="close" /></button>
+        <button className="iconBtn sheetClose" onClick={close} aria-label={t.close} title={t.close}><Icon name="close" /></button>
         {!kind ? (
           <div className="bkStep" key="pick">
             <div className="bkTitle">{t.bkQuestion}</div>

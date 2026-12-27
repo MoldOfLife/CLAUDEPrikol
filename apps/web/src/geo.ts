@@ -382,6 +382,14 @@ export function cumulative(coords: [number, number][]): number[] {
   return out;
 }
 
+/** Length along a line at each vertex in Web Mercator units: how MapLibre measures `line-progress` (for drawing a route in). */
+export function mercatorCum(c: [number, number][]): number[] {
+  const y = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * (180 / Math.PI);
+  const out = [0];
+  for (let i = 1; i < c.length; i++) out.push(out[i - 1] + Math.hypot(c[i][1] - c[i - 1][1], y(c[i][0]) - y(c[i - 1][0])));
+  return out;
+}
+
 export function haversine(a: [number, number], b: [number, number]): number {
   const R = 3958.8; // miles
   const toR = Math.PI / 180;

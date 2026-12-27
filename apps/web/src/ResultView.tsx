@@ -63,8 +63,11 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, che
       </div>
       <div className="etaBig num" aria-live="polite" aria-atomic="true">
         <span className="etaLbl" aria-hidden="true">ETA</span>
-        {splitZone(formatInTz(r.etaMs, tzIana, locale))[0]}
-        <span className="tzTag">{splitZone(formatInTz(r.etaMs, tzIana, locale))[1]}</span>
+        {/* a new ETA slides in (the key restarts the animation) */}
+        <span className="etaSwap" key={`${r.etaMs}|${tzIana}`}>
+          {splitZone(formatInTz(r.etaMs, tzIana, locale))[0]}
+          <span className="tzTag">{splitZone(formatInTz(r.etaMs, tzIana, locale))[1]}</span>
+        </span>
       </div>
       <div className="resLine num">{line}</div>
       {checks.length > 0 && <ApptChecks checks={checks} />}
