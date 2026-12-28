@@ -1,5 +1,5 @@
 /**
- * The team's own places, always on the map with their names. Positions are those of the address on Google Maps
+ * The team's own places with their names, on the map once it is close to their city. Positions are those of the address on Google Maps
  * (checked in December 2026). Text is shown as plain text (never as HTML).
  */
 export interface MapMarker {
@@ -19,8 +19,8 @@ export const MAP_MARKERS: MapMarker[] = [
   { title: 'Boxwheel', note: 'Boxwheel Trailer Leasing, 3568 Losee Rd, North Las Vegas, NV 89030', lat: 36.2257269, lon: -115.1209716, icon: 'trailer', side: 'right' },
 ];
 
-/** Closer than this the names are on the map; on a view of half the country only the icons are left. */
-export const NAMES_FROM_ZOOM = 5.2;
+/** The places appear from this zoom on: the city with its surroundings fills the screen. Farther out there is nothing. */
+export const PLACES_FROM_ZOOM = 9;
 
 /** Drops anything that is not a sane US-area marker (bad edits of the list must not break the map). */
 export function validMarkers(list: MapMarker[]): MapMarker[] {

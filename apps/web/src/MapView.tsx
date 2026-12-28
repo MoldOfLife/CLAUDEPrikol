@@ -16,7 +16,7 @@ import { html, trusted, type SafeHtml } from './safe';
 import { meters } from './precise';
 import { addSatellite, applyMapMode, LABELS_FROM, SCHEME_MAX_ZOOM, tweakStyle } from './mapStyle';
 import { hasWebGL, type MapLayer } from './satellite';
-import { MAP_MARKERS, NAMES_FROM_ZOOM, validMarkers } from './mapMarkers';
+import { MAP_MARKERS, PLACES_FROM_ZOOM, validMarkers } from './mapMarkers';
 import { Icon, iconSvg } from './icons';
 import { bearing, reducedMotion, TRUCK_TOP_SVG, turnToward } from './truck';
 import { flash, setStart, setStopPlace, trip, useTrip } from './trip';
@@ -64,8 +64,8 @@ function boundsOf(pts: LL[]) {
 }
 
 /** Tooltip on hover (and tap): a small popup that follows a marker. */
-function hoverTip(map: MLMap, target: HTMLElement, at: () => [number, number], content: () => SafeHtml, offset: number) {
-  const p = new Popup({ closeButton: false, closeOnClick: true, className: 'map-tip', offset, maxWidth: '280px' });
+function hoverTip(map: MLMap, target: HTMLElement, at: () => [number, number], content: () => SafeHtml, offset: number, cls = '') {
+  const p = new Popup({ closeButton: false, closeOnClick: true, className: `map-tip ${cls}`.trim(), offset, maxWidth: '280px' });
   const show = () => p.setLngLat(at()).setHTML(content().value).addTo(map);
   const hide = () => p.remove();
   const click = (e: Event) => { e.stopPropagation(); if (p.isOpen()) hide(); else show(); };
@@ -231,10 +231,10 @@ export function MapView() {
       box.className = 'ownBox';
       box.append(pin);
       new Marker({ element: box, anchor: mk.side === 'left' ? 'right' : 'left' }).setLngLat([mk.lon, mk.lat]).addTo(map);
-      return hoverTip(map, box, () => [mk.lon, mk.lat], () => html`<b>${mk.title}</b>${mk.note ? html`<br>${mk.note}` : ''}`, 18);
+      return hoverTip(map, box, () => [mk.lon, mk.lat], () => html`<b>${mk.title}</b>${mk.note ? html`<br>${mk.note}` : ''}`, 18, 'ownTip');
     });
-    const names = () => { map.getContainer().classList.toggle('farView', map.getZoom() < NAMES_FROM_ZOOM); };
-    map.on('zoom', names); names();
+    const near = () => { map.getContainer().classList.toggle('farView', map.getZoom() < PLACES_FROM_ZOOM); };
+    map.on('zoom', near); near();
 
     // alternative routes: highlight, pick on click (handlers live on the map; layers come and go with the style)
     let hovered: number | null = null;

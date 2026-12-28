@@ -545,10 +545,7 @@ button.bkCopy.done,button.bkCopy.done:hover{background:var(--good);border-color:
 .ownPin::after{content:"";position:absolute;top:50%;width:10px;height:10px;background:var(--c);border:2px solid #fff;border-width:0 0 2px 2px;transform:translateY(-50%) rotate(45deg)}
 .ownPin.right::after{left:-7px}
 .ownPin.left::after{right:-7px;border-width:2px 2px 0 0}
-.farView .ownPin{height:24px;padding:0 1px;border-radius:7px}
-.farView .ownPin b,.farView .ownPin::after{display:none}
-.farView .ownPin.left{margin-right:1px}
-.farView .ownPin.right{margin-left:1px}
+.farView .ownBox,.farView .ownTip{display:none}
 .maplibregl-popup.map-tip .maplibregl-popup-content{background:var(--panel);color:var(--text);border:1px solid var(--border2);border-radius:var(--r1);padding:8px 10px;font-size:13px;line-height:1.4;box-shadow:0 8px 20px rgba(0,0,0,.55)}
 .maplibregl-popup.map-tip .maplibregl-popup-tip{border-top-color:var(--border2)!important;border-bottom-color:var(--border2)!important}
 .maplibregl-popup.map-tip{pointer-events:none}
