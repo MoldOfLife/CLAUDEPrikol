@@ -6,7 +6,7 @@ import { CONNECT_HOSTS, IMG_HOSTS } from '../../../security/headers.mjs';
 
 describe('satellite imagery', () => {
   it('without a key: one seamless world mosaic under the USGS detail (no gaps where USGS has nothing)', () => {
-    const [base, detail] = satelliteLayers('');
+    const [base, detail, close] = satelliteLayers('');
     expect(base.source.tiles?.[0]).toMatch(/^https:\/\/tiles\.maps\.eox\.at\/.*s2cloudless_3857/);
     expect(base.source.bounds).toBeUndefined(); // whole world, ocean included
     expect(base.source.attribution).toContain('Sentinel-2 cloudless');
@@ -14,6 +14,11 @@ describe('satellite imagery', () => {
     expect(detail.source.minzoom).toBe(12); // USGS mixes other products below that: not used there
     expect(detail.source.attribution).toContain('USGS');
     expect(detail.layer.paint?.['raster-opacity']).toBeDefined(); // faded in, no hard switch while zooming
+    // close up: air photos of 2021-2023, 0.3 m per pixel at zoom 18 with 512 px tiles, transparent where there is none
+    expect(close.source.tiles?.[0]).toMatch(/^https:\/\/imagery\.geoplatform\.gov\/.*NAIP_plus.*\{bbox-epsg-3857\}.*size=512,512.*transparent=true/);
+    expect(close.source.tileSize).toBe(512);
+    expect((40_075_016.686 / 2 ** close.source.maxzoom!) / 512).toBeLessThan(0.3);
+    expect(close.source.attribution).toContain('NAIP');
   });
   it('with a key uses MapTiler alone with the required attribution', () => {
     const l = satelliteLayers('AbC123def456');
@@ -98,7 +103,7 @@ describe('satellite over the vector map', async () => {
     applyMapMode(map as never, 'satellite');
     expect(paint.get('road_motorway|line-color')).toBe('#FFFFFF');
     expect(vis.get('building')).toBe('none');
-    expect(maxZoom).toBe(18);
+    expect(maxZoom).toBe(20); // the air photos are sharp enough for it
     applyMapMode(map as never, 'scheme');
     for (const [k, v] of before) expect(paint.get(k)).toEqual(v);
     expect(vis.get('building')).toBe('visible');

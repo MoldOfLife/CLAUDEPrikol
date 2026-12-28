@@ -29,7 +29,9 @@ export function cityState(p: Place): string {
  * Arrow keys move, Enter picks, Escape closes. The list is a proper listbox for screen readers.
  */
 export function PlaceInput({ value, placeholder, label, onPick, onFocusField, onPreview, draft, inputId }: {
-  value: Place | null; placeholder: string; label: string; onPick: (p: Place | null) => void; onFocusField?: (el: HTMLElement) => void;
+  value: Place | null; placeholder: string; label: string;
+  /** `quiet`: the same address, only located better in the background; the map stays where it is */
+  onPick: (p: Place | null, quiet?: boolean) => void; onFocusField?: (el: HTMLElement) => void;
   /** an address from a document: searched like typed text + Enter, so the same strict check picks it or the user chooses */
   draft?: { text: string; n: number } | null;
   inputId?: string;
@@ -75,7 +77,8 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     const timer = window.setTimeout(() => {
       setBusy(true);
       void searchLive(q, ac.signal, (list, done) => {
-        if (ac.signal.aborted) return;
+        // already picked (Enter before the last service answered): a late answer must not open the list again
+        if (ac.signal.aborted || !typed.current) return;
         setItems(list); setHi(0); openList();
         if (done) setBusy(false);
         if (done && !list.length) setNote(navigator.onLine === false ? t.offlineBanner : t.noMatches);
@@ -96,6 +99,8 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
   }, [text, coord?.lat, coord?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refining = useRef<AbortController | null>(null);
+  const current = useRef(value);
+  current.current = value;
   async function pick(p: Place) {
     typed.current = false; fromDraft.current = false; setNeedPick(false);
     setOpen(false);
@@ -103,23 +108,9 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     onPreview?.(null);
     if (!p.coords) {
       // the route starts at once from the geocoder's point
+      current.current = p;
       onPick(p); setItems([]); setNote(null);
-      if (!p.number || !p.street) return;
-      // meanwhile the truck entry on its street and the real building; each better answer updates the place
-      const ac = new AbortController();
-      refining.current = ac;
-      setBusy(true);
-      // "checking the entry" lasts until the first answer; a late building is applied quietly in the background
-      let checking = true;
-      const doneChecking = () => { if (checking) { checking = false; trip.set((s) => ({ entryCheck: Math.max(0, s.entryCheck - 1) })); } };
-      trip.set((s) => ({ entryCheck: s.entryCheck + 1 }));
-      try {
-        const { resolvePrecise } = await loadEntry();
-        await resolvePrecise(p, ac.signal, (better) => { if (!ac.signal.aborted) onPick(better); doneChecking(); }, doneChecking);
-      } catch { /* the place stays as picked */ } finally {
-        doneChecking();
-        if (refining.current === ac) setBusy(false);
-      }
+      await refine(p);
       return;
     }
     setBusy(true); setNote(t.coordsLooking); setOpen(true);
@@ -129,6 +120,31 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     setNote(null); setOpen(false); setItems([]);
     onPick({ label: `${near.label} (${fmtCoords(p.lat, p.lon)})`, sub: '', lat: p.lat, lon: p.lon });
   }
+
+  /** The official point, the building and the truck entry on the address's street; each better answer updates the place. */
+  async function refine(p: Place, quiet = false) {
+    if (!p.number || !p.street) return;
+    const ac = new AbortController();
+    refining.current = ac;
+    setBusy(true);
+    // "checking the entry" lasts until the first answer; a late building is applied quietly in the background
+    let checking = true;
+    const doneChecking = () => { if (checking) { checking = false; trip.set((s) => ({ entryCheck: Math.max(0, s.entryCheck - 1) })); } };
+    trip.set((s) => ({ entryCheck: s.entryCheck + 1 }));
+    // the trip was cleared, reversed or loaded anew meanwhile: a late answer must not bring the old address back
+    const still = () => !ac.signal.aborted && current.current?.label === p.label && current.current?.sub === p.sub;
+    try {
+      const { resolvePrecise } = await loadEntry();
+      await resolvePrecise(p, ac.signal, (better) => { if (still()) { current.current = better; onPick(better, quiet); } doneChecking(); }, doneChecking);
+    } catch { /* the place stays as picked */ } finally {
+      doneChecking();
+      if (refining.current === ac) setBusy(false);
+    }
+  }
+  // an address saved by an older version of the page has no entry on its own street yet: look it up once, quietly
+  useEffect(() => {
+    if (value?.exact && value.number && value.street && !value.access?.road) void refine(value, true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const listId = `${id}-list`;
   const showList = open && (items.length > 0 || !!note);

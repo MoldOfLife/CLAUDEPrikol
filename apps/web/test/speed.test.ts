@@ -229,12 +229,12 @@ describe('entry and building', () => {
   it('a saved entry from browser storage is checked before use', async () => {
     const { findAccess } = await import('../src/entry');
     const key = `${ADDR.lat.toFixed(6)},${ADDR.lon.toFixed(6)}|N 5th St`;
-    store.setItem('hos.cache.v1.access', JSON.stringify({ [key]: { at: Date.now(), v: { a: { lat: 36.2, lon: -115.1, road: '<img src=x onerror=alert(1)>'.repeat(20) } } } }));
+    store.setItem('hos.cache.v2.access', JSON.stringify({ [key]: { at: Date.now(), v: { a: { lat: 36.2, lon: -115.1, road: '<img src=x onerror=alert(1)>'.repeat(20) } } } }));
     net(() => { throw new Error('no network expected'); });
     const a = await findAccess(ADDR, 'N 5th St');
     expect(a?.road.length).toBeLessThanOrEqual(80);
     clearCaches(); // drop the memory copy, then plant broken numbers
-    store.setItem('hos.cache.v1.access', JSON.stringify({ [key]: { at: Date.now(), v: { a: { lat: 'x', lon: 1e9 } } } }));
+    store.setItem('hos.cache.v2.access', JSON.stringify({ [key]: { at: Date.now(), v: { a: { lat: 'x', lon: 1e9 } } } }));
     expect(await findAccess(ADDR, 'N 5th St')).toBeNull();
   });
 

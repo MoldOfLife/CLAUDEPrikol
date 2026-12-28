@@ -52,6 +52,13 @@ export function loadTowns(): Promise<Town[]> {
   return towns;
 }
 
+/** The middle of a town by its name, for searching its official addresses. */
+export async function townCenter(city: string, state: string): Promise<Town | null> {
+  const key = (s: string) => s.toLowerCase().replace(/\bn\b/, 'north').replace(/\bs\b/, 'south').replace(/\be\b/, 'east').replace(/\bw\b/, 'west').replace(/\bsaint\b/, 'st').replace(/\bfort\b/, 'ft').replace(/\bmount\b/, 'mt').replace(/[^a-z]/g, '');
+  const want = key(city);
+  return want ? (await loadTowns()).find((t) => t.st === state && key(t.name) === want) ?? null : null;
+}
+
 /** "Nye County, NV" from our server (US Census), or null. The point goes in the body, rounded there to ~1 km. */
 export async function countyAt(lat: number, lon: number, signal?: AbortSignal): Promise<string | null> {
   try {

@@ -8,7 +8,8 @@
 export const CONNECT_HOSTS = [
   'https://tiles.openfreemap.org', // street map (vector tiles, style, fonts)
   'https://tiles.maps.eox.at', // satellite base: Sentinel-2 cloudless (CC BY 4.0)
-  'https://basemap.nationalmap.gov', // satellite detail: USGS imagery (US public domain)
+  'https://basemap.nationalmap.gov', // satellite, middle zooms: USGS imagery (US public domain)
+  'https://imagery.geoplatform.gov', // satellite close up: NAIP air photos, US Forest Service (US public domain)
   'https://api.maptiler.com', // satellite: MapTiler, only used when a key is set
   'https://server.arcgisonline.com', // backup street map if OpenFreeMap is down
   'https://router.project-osrm.org', // routes: browser fallback when /api/route is missing
@@ -20,7 +21,7 @@ export const CONNECT_HOSTS = [
   'https://overpass-api.de', 'https://maps.mail.ru', // truck stops (OpenStreetMap)
 ];
 
-export const IMG_HOSTS = ['https://tiles.openfreemap.org', 'https://tiles.maps.eox.at', 'https://basemap.nationalmap.gov', 'https://api.maptiler.com', 'https://server.arcgisonline.com'];
+export const IMG_HOSTS = ['https://tiles.openfreemap.org', 'https://tiles.maps.eox.at', 'https://basemap.nationalmap.gov', 'https://imagery.geoplatform.gov', 'https://api.maptiler.com', 'https://server.arcgisonline.com'];
 
 export const CSP = [
   "default-src 'self'",

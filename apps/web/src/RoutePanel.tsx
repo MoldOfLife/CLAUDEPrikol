@@ -97,7 +97,7 @@ export function RouteStep({ onField, onImport }: { onField?: (el: HTMLElement) =
           onKeyDown={(e) => { if (opensNext(e)) reveal(); }}>
           <div className="stopHead"><span className="kindTag start"><Icon name="truck" />{t.truckAt}</span></div>
           <PlaceInput value={start} label={t.truckNow} placeholder={t.truckNow} onFocusField={onField} onPreview={(p) => preview('start', p)} inputId="addr-start"
-            onPick={(p) => { setStart(p); if (p) focusOn(p.lat, p.lon, p.exact ? 16 : 11); }} />
+            onPick={(p, quiet) => { setStart(p); if (p && !quiet) focusOn(p.lat, p.lon, p.exact ? 17 : 11); }} />
         </div>
         <div className={`reveal${show ? ' open' : ''}${settled ? ' settled' : ''}`} ref={revealRef}
           onTransitionEnd={(e) => { if (e.target === revealRef.current && e.propertyName === 'grid-template-rows' && show) setSettled(true); }}><div className="revealIn">
@@ -128,7 +128,7 @@ export function RouteStep({ onField, onImport }: { onField?: (el: HTMLElement) =
               </div>
               <PlaceInput value={s.place} label={t.stopPh(name)} placeholder={t.stopPh(name)} onFocusField={onField} onPreview={(p) => preview(s.id, p)}
                 draft={s.draft} inputId={`addr-${s.id}`}
-                onPick={(p) => { setStopPlace(s.id, p); if (p) focusOn(p.lat, p.lon, p.exact ? 16.5 : p.coords ? 15 : 11); }} />
+                onPick={(p, quiet) => { setStopPlace(s.id, p); if (p && !quiet) focusOn(p.lat, p.lon, p.exact ? 17 : p.coords ? 16 : 11); }} />
               {s.info && (s.info.name || s.info.phone || s.info.appt) && <StopInfoLine info={s.info} where={whereOf(s.place, s.draft?.text)} />}
             </div>
           );

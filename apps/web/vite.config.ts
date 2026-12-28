@@ -6,6 +6,8 @@ import react from '@vitejs/plugin-react';
 // @ts-ignore plain JS module shared with the Vercel function
 import censusHandler from '../../api/census.mjs';
 // @ts-ignore plain JS module shared with the Vercel function
+import pointsHandler from '../../api/points.mjs';
+// @ts-ignore plain JS module shared with the Vercel function
 import routeHandler from '../../api/route.mjs';
 // @ts-ignore plain JS module shared with the Vercel function
 import aiHandler from '../../api/ai.mjs';
@@ -27,6 +29,10 @@ function localApi(): Plugin {
     server.middlewares.use('/api/census', (req, res) => {
       req.url = '/api/census' + (req.url ?? '');
       void censusHandler(req, res);
+    });
+    server.middlewares.use('/api/points', (req, res) => {
+      req.url = '/api/points' + (req.url ?? '');
+      void pointsHandler(req, res);
     });
     server.middlewares.use('/api/route', (req, res) => {
       req.url = '/api/route' + (req.url ?? '');

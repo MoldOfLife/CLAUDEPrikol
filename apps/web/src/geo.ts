@@ -4,7 +4,7 @@
  * but for heavy traffic switch to a paid provider or self-hosted instance.
  */
 
-import { parseUsAddress } from './addressMatch';
+import { parseUsAddress, sameStreet, type ParsedAddress } from './addressMatch';
 import { mergeSame, order, rate, type PreciseFields, type Precision } from './precise';
 
 export const TRUCK_MPH = 55;
@@ -125,6 +125,13 @@ export async function searchLive(q: string, signal: AbortSignal | undefined, onU
   }
   await Promise.all(jobs);
   if (signal?.aborted) return;
+  if (addr && want.number && want.street && !merged().some((p) => p.exact)) {
+    // no answer is the address itself: ask again in other words, and ask the offices that give out the addresses
+    emit();
+    const more = await secondLook(want, [...census, ...nom, ...fuzzy], signal).catch(() => []);
+    if (signal?.aborted) return;
+    nom = [...nom, ...more];
+  }
   let list = merged();
   if (!list.length && !addr) { // Photon down or nothing: OSM search, then the plain city list
     nom = await nominatimSearch(q, signal).catch(() => []);
@@ -172,9 +179,43 @@ export function nominatimTurn(signal?: AbortSignal): Promise<void> {
 /** Tests: start with an empty queue. */
 export function resetNominatimQueue() { nomQueue.length = 0; nomLast = -Infinity; if (nomTimer) clearTimeout(nomTimer); nomTimer = null; }
 
-async function nominatimSearch(q: string, signal?: AbortSignal): Promise<Place[]> {
+/**
+ * The second look at an address nobody confirmed at first:
+ *  - Census without the city (dispatchers often write the big neighbour) and without the ZIP (often a wrong one);
+ *  - OpenStreetMap by parts instead of one line;
+ *  - official address points around the street, or around the whole town when even the street was not found.
+ * What comes back is checked against the request like everything else: a different ZIP or city is shown, not hidden.
+ */
+async function secondLook(want: ParsedAddress, first: Place[], signal?: AbortSignal): Promise<Place[]> {
+  const line = `${want.number} ${want.street}`;
+  const words = [
+    want.zip ? `${line}, ${want.zip}` : '',
+    want.city && want.state ? `${line}, ${want.city}, ${want.state}` : '',
+  ].filter(Boolean);
+  const parts = new URLSearchParams({ street: line, ...(want.city ? { city: want.city } : {}), ...(want.state ? { state: want.state } : {}), ...(!want.city && want.zip ? { postalcode: want.zip } : {}) });
+  const [byWords, byParts] = await Promise.all([
+    Promise.all(words.map((w) => censusSearch(w, signal).catch(() => []))).then((x) => x.flat()),
+    want.city || want.zip ? nominatimSearch(parts, signal).catch(() => []) : Promise.resolve([]),
+  ]);
+  const got = [...byWords, ...byParts];
+  const inState = (p: Place) => !want.state || !p.cand?.state || stateOf(p.cand.state) === want.state;
+  const here = [...got, ...first].filter((p) => inState(p) && p.street && sameStreet(want.street!, p.street));
+  const seeds: { lat: number; lon: number; m: number }[] = here.slice(0, 2).map((p) => ({ lat: p.lat, lon: p.lon, m: 1500 }));
+  if (!seeds.length) {
+    const { townCenter } = await import('./nearCity');
+    const c = want.city && want.state ? await townCenter(want.city, want.state) : null;
+    if (c) seeds.push({ lat: c.lat, lon: c.lon, m: Math.min(20_000, (c.r * 1.7 + 3) * M_PER_MI) });
+  }
+  const { officialPoints, officialPlaces } = await import('./official');
+  const pts = (await Promise.all(seeds.map((s) => officialPoints(s, want.number!, s.m, want.state, signal)))).flat();
+  // only this street: the same number stands on every street of the town
+  return [...officialPlaces(pts.filter((x) => sameStreet(want.street!, x.street))) as Place[], ...got];
+}
+const stateOf = (s: string) => (s.length === 2 ? s.toUpperCase() : STATE_CODE[s] ?? s);
+
+async function nominatimSearch(q: string | URLSearchParams, signal?: AbortSignal): Promise<Place[]> {
   await nominatimTurn(signal);
-  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&countrycodes=us&addressdetails=1&limit=5&polygon_geojson=1&polygon_threshold=0.000005`;
+  const url = `https://nominatim.openstreetmap.org/search?${typeof q === 'string' ? `q=${encodeURIComponent(q)}` : q}&format=jsonv2&countrycodes=us&addressdetails=1&limit=5&polygon_geojson=1&polygon_threshold=0.000005`;
   const r = await fetch(url, { signal: anySignal(signal, 7000) });
   if (!r.ok) throw new Error(`nominatim ${r.status}`);
   const j = await r.json() as any[];

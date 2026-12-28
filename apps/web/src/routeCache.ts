@@ -67,7 +67,9 @@ export function memPut(key: string, v: unknown, ttlMs: number) {
 // ---- browser storage: one entry per kind, oldest dropped first ----
 
 interface Box { [key: string]: { at: number; v: unknown } }
-const LS_PREFIX = 'hos.cache.v1.';
+const LS_ALL = 'hos.cache.';
+/** v2 (December 2026): entries are on the address's own street. Older saved answers led to nameless yard lanes. */
+const LS_PREFIX = `${LS_ALL}v2.`;
 
 function readBox(kind: string): Box {
   try {
@@ -108,7 +110,17 @@ export function clearCaches(stop = false) {
   flights.clear();
   try {
     const keys: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(LS_PREFIX)) keys.push(k); }
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(LS_ALL)) keys.push(k); }
     keys.forEach((k) => localStorage.removeItem(k));
   } catch { /* ignore */ }
 }
+
+/** Saved answers of older versions of the page are removed when it opens. */
+export function dropOldCaches() {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(LS_ALL) && !k.startsWith(LS_PREFIX)) keys.push(k); }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch { /* ignore */ }
+}
+if (typeof localStorage !== 'undefined') dropOldCaches();

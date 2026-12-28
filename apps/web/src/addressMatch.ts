@@ -16,6 +16,8 @@ const SUFFIX: Record<string, string> = {
   cir: 'cir', circle: 'cir', ter: 'ter', terrace: 'ter', trl: 'trl', trail: 'trl', way: 'way', sq: 'sq', square: 'sq',
   plz: 'plz', plaza: 'plz', loop: 'loop', pike: 'pike', rte: 'rte', route: 'rte', tpke: 'tpke', turnpike: 'tpke',
   aly: 'aly', alley: 'aly', cv: 'cv', cove: 'cv', xing: 'xing', crossing: 'xing', run: 'run', row: 'row', walk: 'walk', pass: 'pass',
+  ext: 'ext', extn: 'ext', extension: 'ext', byp: 'byp', bypass: 'byp', bnd: 'bnd', bend: 'bnd', trce: 'trce', trace: 'trce',
+  hts: 'hts', heights: 'hts', holw: 'holw', hollow: 'holw', rdg: 'rdg', ridge: 'rdg', crk: 'crk', creek: 'crk', pt: 'pt', point: 'pt',
 };
 
 const ORDINAL: Record<string, string> = {
@@ -55,11 +57,17 @@ export interface StreetParts {
   type?: string;
 }
 
-/** "N. Fifth Street" -> { dir: 'n', core: '5th', type: 'st' };  "NE One Microsoft Way" -> { dir: 'ne', core: '1 microsoft', type: 'way' } */
+/**
+ * "N. Fifth Street" -> { dir: 'n', core: '5th', type: 'st' };  "NE One Microsoft Way" -> { dir: 'ne', core: '1 microsoft', type: 'way' }
+ * Utah grid streets are named by a number and its own direction: "N 5600 W" is the street "5600 West" (its name is "5600 w"),
+ * and the N in front only tells the half of it, exactly as "5600 West" in the map data.
+ */
 export function parseStreet(s: string): StreetParts {
   let w = words(s).map((x) => ORDINAL[x] ?? WORDS[x] ?? x);
   let dir: string | undefined;
   let type: string | undefined;
+  const grid = /^(?:(\S+) )?(\d+) (\S+)$/.exec(w.join(' '));
+  if (grid && DIRS[grid[3]]?.length === 1 && (!grid[1] || DIRS[grid[1]])) return { dir: grid[1] ? DIRS[grid[1]] : undefined, core: `${grid[2]} ${DIRS[grid[3]]}`, type: undefined };
   if (w.length > 1 && DIRS[w[0]]) { dir = DIRS[w[0]]; w = w.slice(1); }
   if (w.length > 1 && DIRS[w[w.length - 1]]) { dir ??= DIRS[w[w.length - 1]]; w = w.slice(0, -1); }
   if (w.length > 1 && SUFFIX[w[w.length - 1]]) { type = SUFFIX[w[w.length - 1]]; w = w.slice(0, -1); }
@@ -67,10 +75,13 @@ export function parseStreet(s: string): StreetParts {
   w = w.map((x) => (x === 'one' ? '1' : x));
   // "I-40 Frontage Rd" is where "W Interstate 40" addresses really are: same road corridor
   if (w.length > 1 && /^(frontage|service|access)$/.test(w[w.length - 1])) { w = w.slice(0, -1); type = undefined; }
+  // "12th Street Ext" = "12th St Extension", "Park Place Dr" = "Park Pl Dr": type words inside the name are shortened alike
+  w = w.map((x, i) => (i > 0 && !/^(hwy|rte)$/.test(SUFFIX[x] ?? '') ? SUFFIX[x] ?? x : x));
   // "US Hwy 95" = "US 95", "State Hwy 18" = "SR 18", "Farm to Market 1960" = "FM 1960"
   const joined = w.join(' ')
     .replace(/^u s (hwy|highway|route|rte) /, 'us ').replace(/^us (hwy|highway|route|rte) /, 'us ')
-    .replace(/^(state (hwy|highway|road|route|rte)|sh|state) (\d)/, 'sr $3')
+    .replace(/^(state (hwy|highway|rd|road|route|rte)|sh|state) (\d)/, 'sr $3')
+    .replace(/^(?:co|cr) (?:(?:rd|road|hwy|highway|rte|route) )?(\d)/, 'cr $1')
     .replace(/^farm to market( road| rd)? /, 'fm ').replace(/^(highway|hwy|route|rte) (\d)/, 'hwy $2');
   w = joined.split(' ');
   return { dir, core: w.join(' '), type };
@@ -143,11 +154,15 @@ export interface Candidate {
 
 const cityWords = (s: string) => words(s).map((x) => DIRS[x] ?? WORDS[x] ?? x).join(' ');
 
+/** Letters and digits of the street's name only: the key for "the same street" when answers are merged. */
+export const streetKey = (s: string) => parseStreet(s).core.replace(/ /g, '');
+
 /** Same street? Name must match; direction and type only count when both sides have them. */
 export function sameStreet(a: string, b: string): boolean {
   const x = parseStreet(a), y = parseStreet(b);
   if (!x.core || !y.core) return false;
-  if (x.core !== y.core) {
+  // "Bay Lake Trail" = "Baylake Trl", "Mc Donald" = "McDonald": the same letters, only the gap differs
+  if (x.core !== y.core && x.core.replace(/ /g, '') !== y.core.replace(/ /g, '')) {
     // "i 15" vs "interstate 15" are both "i 15"; tolerate a missing leading word like "old"
     const xs = x.core.split(' '), ys = y.core.split(' ');
     const shorter = xs.length < ys.length ? xs : ys, longer = xs.length < ys.length ? ys : xs;

@@ -299,16 +299,16 @@ export function satOverrides(layers: StyleLayer[]): [string, string, unknown][] 
 }
 
 export const SCHEME_MAX_ZOOM = 20;
-export const SAT_MAX_ZOOM = 18;
+export const SAT_MAX_ZOOM = 20;
 
 const originals = new WeakMap<MLMap, Map<string, unknown>>();
 
 /** Switch every layer to the chosen look. Cheap: only paint / visibility properties change, no reload. */
 export function applyMapMode(map: MLMap, mode: MapLayer) {
   const sat = mode === 'satellite';
-  for (const id of ['sat', 'sat-hi', 'sat-ocean']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', sat ? 'visible' : 'none');
+  for (const id of ['sat', 'sat-hi', 'sat-naip', 'sat-ocean']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', sat ? 'visible' : 'none');
   for (const id of ['building', 'truck-places']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', sat ? 'none' : 'visible');
-  // the scheme stays sharp to zoom 20; the free photos end at zoom 16, so they are not stretched past 18
+  // the air photos have a pixel for every 0.3-0.6 m: at zoom 20 they are soft but still show docks and gates
   map.setMaxZoom(sat ? SAT_MAX_ZOOM : SCHEME_MAX_ZOOM);
   const keep = originals.get(map) ?? new Map<string, unknown>();
   originals.set(map, keep);

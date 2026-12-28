@@ -17,9 +17,11 @@ const enc = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, 
 const dec = (s: string) => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 
 const pl = (p: Place) => [+p.lat.toFixed(5), +p.lon.toFixed(5), p.label, p.sub];
+/** Where the truck turns in goes along: without it the opened link would route to the middle of the building. */
+const gate = (p: Place) => (p.access ? [+p.access.lat.toFixed(6), +p.access.lon.toFixed(6), p.access.road] : []);
 /** Links come from anyone: every field is checked, text is plain text of limited length. */
-const unpl = (a: unknown): Place | null =>
-  Array.isArray(a) ? cleanPlace({ lat: a[0], lon: a[1], label: a[2], sub: a[3] }) : null;
+const unpl = (a: unknown, at: number): Place | null =>
+  Array.isArray(a) ? cleanPlace({ lat: a[0], lon: a[1], label: a[2], sub: a[3], ...(a.length > at ? { access: { lat: a[at], lon: a[at + 1], road: a[at + 2] } } : {}) }) : null;
 
 /** At most this many stops, links longer than this are ignored. */
 export const MAX_STOPS = 12;
@@ -42,8 +44,8 @@ export const newStopId = () => Math.random().toString(36).slice(2, 9).padEnd(4, 
 
 export function routeLink(r: SharedRoute): string {
   const body = {
-    s: r.start ? pl(r.start) : null,
-    p: r.stops.filter((x) => x.place).map((x) => [...pl(x.place!), x.kind === 'pickup' ? 0 : x.kind === 'via' ? 2 : 1, x.dwellMin]),
+    s: r.start ? [...pl(r.start), ...gate(r.start)] : null,
+    p: r.stops.filter((x) => x.place).map((x) => [...pl(x.place!), x.kind === 'pickup' ? 0 : x.kind === 'via' ? 2 : 1, x.dwellMin, ...gate(x.place!)]),
   };
   return `${location.origin}${location.pathname}#r=${enc(JSON.stringify(body))}`;
 }
@@ -57,12 +59,12 @@ export function takeLinkRoute(): SharedRoute | null {
     const j = JSON.parse(dec(m[1]));
     const raw: unknown[] = Array.isArray(j?.p) ? j.p.slice(0, MAX_STOPS) : [];
     const stops: RouteStop[] = raw.filter(Array.isArray).map((a) => ({
-      id: newStopId(), place: unpl(a), kind: (a as unknown[])[4] === 0 ? 'pickup' as const : (a as unknown[])[4] === 2 ? 'via' as const : 'delivery' as const,
+      id: newStopId(), place: unpl(a, 6), kind: (a as unknown[])[4] === 0 ? 'pickup' as const : (a as unknown[])[4] === 2 ? 'via' as const : 'delivery' as const,
       dwellMin: Math.round(clampNum((a as unknown[])[5], 0, 1440)),
     })).filter((x) => x.place);
     history.replaceState(null, '', location.pathname + location.search);
     if (!stops.length) return null;
-    return { start: unpl(j.s), stops };
+    return { start: unpl(j.s, 4), stops };
   } catch {
     return null;
   }

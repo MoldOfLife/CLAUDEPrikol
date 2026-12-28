@@ -27,7 +27,7 @@ const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 4
 
 // North America and the ocean around it: tight bounds pinned the centre on tall phones, so they are loose
 const US_MAX: [[number, number], [number, number]] = [[-179.9, -60], [0, 84]]; // MapLibre misreads a west edge past -180
-const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Search OSM Nominatim, US Census · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
+const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Addresses US DOT NAD, county GIS, US Census, OSM · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
 type LL = [number, number]; // [lat, lon], like the rest of the app
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
@@ -152,7 +152,8 @@ export function MapView() {
   const seenPins = useRef(new Set<string>());
   const [ready, setReady] = useState(0); // bumps every time the style (re)loads
   const styleOk = useRef(false);
-  const [layer, setLayer] = useState<MapLayer>(() => { try { return localStorage.getItem('map.layer') === '"satellite"' ? 'satellite' : 'scheme'; } catch { return 'scheme'; } });
+  // the photo first; the drawn map only for those who choose it (new key: the old one was written even without a choice)
+  const [layer, setLayer] = useState<MapLayer>(() => { try { return localStorage.getItem('map.layer.v2') === '"scheme"' ? 'scheme' : 'satellite'; } catch { return 'satellite'; } });
   const layerFlip = useTrip((s) => s.layerFlip);
   useEffect(() => { if (layerFlip) setLayer((l) => (l === 'satellite' ? 'scheme' : 'satellite')); }, [layerFlip]);
   const [mapFail, setMapFail] = useState<string | null>(null);
@@ -364,7 +365,7 @@ export function MapView() {
 
   // ---- satellite / scheme ----
   useEffect(() => {
-    try { localStorage.setItem('map.layer', JSON.stringify(layer)); } catch { /* ignore */ }
+    try { localStorage.setItem('map.layer.v2', JSON.stringify(layer)); localStorage.removeItem('map.layer'); } catch { /* ignore */ }
     const map = mapRef.current;
     if (map && styleOk.current) applyMapMode(map, layer);
   }, [layer, ready]);
