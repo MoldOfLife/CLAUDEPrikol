@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-ignore plain JS modules
 import { authConfig, seal } from '../../../api/_lib/auth.mjs';
 // @ts-ignore plain JS modules
 import { siteGate } from '../../../api/_lib/gate.mjs';
 import { gate as vercelGate } from '../../../middleware';
+// @ts-ignore plain JS modules
+import census from '../../../api/census.mjs';
+// @ts-ignore plain JS modules
+import route from '../../../api/route.mjs';
 
 const ENV = {
   SITE_PRIVATE: '1', GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 's', AUTH_SECRET: 'x'.repeat(40),
@@ -95,5 +99,31 @@ describe('Vercel middleware gives the same answers as the local gate', () => {
     const src = readFileSync(new URL('../../../middleware.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/^\s*import\s/m);
     expect(src).not.toMatch(/require\(/);
+  });
+});
+
+describe('a private site: route and address search check the sign-in themselves too (if the middleware is ever passed by)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  const call = async (h: any, method: string, url: string, cookie: string, body?: unknown) => {
+    const res = { statusCode: 0, setHeader() {}, end() {} };
+    await h({ method, url, headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', cookie }, body, socket: { remoteAddress: '10.1.1.1' } }, res);
+    return res.statusCode;
+  };
+  it('401 without a sign-in and nothing is asked outside; with it, as before', async () => {
+    for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v);
+    const out = vi.fn(async () => new Response('{"result":{"addressMatches":[]}}'));
+    vi.stubGlobal('fetch', out);
+    const mine = `__Host-hos_s=${seal({ e: 'disp1@example.com', x: Date.now() + 1e6 }, ENV.AUTH_SECRET)}`;
+    const old = `__Host-hos_s=${seal({ e: 'disp1@example.com', x: Date.now() - 1 }, ENV.AUTH_SECRET)}`;
+    const trip = { points: [[36, -96], [37, -97]] };
+    for (const c of ['', old, mine.slice(0, -2) + 'zz']) {
+      expect(await call(route, 'POST', '/api/route', c, trip)).toBe(401);
+      expect(await call(census, 'GET', '/api/census?a=1 Main St', c)).toBe(401);
+      expect(await call(census, 'POST', '/api/census', c, { lat: 36, lon: -96 })).toBe(401);
+    }
+    expect(out).not.toHaveBeenCalled();
+    expect(await call(census, 'GET', '/api/census?a=1 Main St', mine)).toBe(200);
+    vi.stubEnv('SITE_PRIVATE', '');
+    expect(await call(census, 'GET', '/api/census?a=1 Main St', '')).toBe(200);
   });
 });

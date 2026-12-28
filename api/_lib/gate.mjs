@@ -35,6 +35,12 @@ export function siteGate(req, env = process.env, now = Date.now()) {
   return { pass: false, status: 302, location: `/signin.html${q}` };
 }
 
+/**
+ * The same rule for the functions that have no sign-in of their own (/api/route, /api/census): a second lock,
+ * so that a private site stays private even if a request ever gets past the middleware.
+ */
+export const mayCall = (/** @type {any} */ req, env = process.env, now = Date.now()) => !sitePrivate(env) || !!sessionEmail(req, authConfig(env), now);
+
 /** Node (req, res) form for the local servers. Returns true when the request may go on. */
 export function nodeGate(/** @type {any} */ req, /** @type {any} */ res, env = process.env) {
   const g = siteGate({ url: req.url ?? '/', method: req.method, headers: req.headers ?? {} }, env);

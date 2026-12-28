@@ -9,6 +9,9 @@
  * Runs as a Vercel function and, for local use, as Vite middleware (see apps/web/vite.config.ts).
  */
 
+import { readJson } from './_lib/body.mjs';
+import { mayCall } from './_lib/gate.mjs';
+
 const UPSTREAM = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const ADDRESS_RE = /^\d[0-9A-Za-z .,#'&/-]{4,199}$/;
 
@@ -111,6 +114,7 @@ export default async function handler(/** @type {any} */ req, /** @type {any} */
   if (req.method !== 'GET' && req.method !== 'POST') { res.setHeader('Allow', 'GET, POST'); return send(res, 405, { error: 'method' }); }
   // browsers mark requests from other websites: this endpoint is only for our own page
   if (req.headers?.['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'origin' });
+  if (!mayCall(req)) return send(res, 401, { error: 'signin' });
   if (!limit(clientKey(req))) { res.setHeader('Retry-After', '60'); return send(res, 429, { error: 'rate' }); }
   if (req.method === 'POST') return county(req, res);
   const q = new URL(req.url ?? '', 'http://x').searchParams.get('a');
@@ -125,19 +129,12 @@ export default async function handler(/** @type {any} */ req, /** @type {any} */
   }
 }
 
-async function readSmallJson(/** @type {any} */ req) {
-  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body; // Vercel parsed it
-  let raw = '';
-  for await (const c of req) { raw += c; if (raw.length > 200) throw new Error('big'); }
-  return JSON.parse(raw || 'null');
-}
-
 async function county(/** @type {any} */ req, /** @type {any} */ res) {
   // a browser on another site always sends one of these on POST; a plain form cannot send JSON
   if (!req.headers?.['sec-fetch-site'] && !req.headers?.origin) return send(res, 403, { error: 'origin' });
   if (!String(req.headers?.['content-type'] ?? '').startsWith('application/json')) return send(res, 415, { error: 'type' });
   let body;
-  try { body = await readSmallJson(req); } catch { return send(res, 400, { error: 'input' }); }
+  try { body = await readJson(req, 200); } catch { return send(res, 400, { error: 'input' }); }
   const pt = validPoint(body?.lat, body?.lon);
   if (!pt) return send(res, 400, { error: 'input' });
   try {

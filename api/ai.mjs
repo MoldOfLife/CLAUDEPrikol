@@ -12,6 +12,7 @@
  * and "load" (a question about the load: the ETA calculation plus, if attached, the rate confirmation).
  */
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
+import { readJson } from './_lib/body.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
 import { checkFacts, checkParts, checkQuestion, checkTrip, geminiAsk, geminiLetter, geminiLoad, geminiRead, GeminiError, LANGS } from './_lib/gemini.mjs';
 
@@ -44,20 +45,6 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
   const userMinute = counter(LIMITS.perUserMinute, 60_000);
   const userDay = counter(LIMITS.perUserDay, 86_400_000);
 
-  async function readBody(/** @type {any} */ req) {
-    const declared = Number(req.headers?.['content-length'] ?? 0);
-    if (declared > MAX_BODY) throw new Error('big');
-    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body; // Vercel parsed it
-    let size = 0;
-    const chunks = [];
-    for await (const c of req) {
-      size += c.length;
-      if (size > MAX_BODY) throw new Error('big');
-      chunks.push(c);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
-  }
-
   return async function handler(/** @type {any} */ req, /** @type {any} */ res, now = Date.now()) {
     const cfg = authConfig(env);
     if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return sendJson(res, 405, { error: 'method' }); }
@@ -72,7 +59,7 @@ export function makeGate(env = process.env, fetchImpl = fetch) {
     if (!ipMinute.hit(clientKey(req), now)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate' }); }
 
     let body;
-    try { body = await readBody(req); } catch (e) {
+    try { body = await readJson(req, MAX_BODY); } catch (e) {
       return sendJson(res, e instanceof Error && e.message === 'big' ? 413 : 400, { error: e instanceof Error && e.message === 'big' ? 'size' : 'input' });
     }
     const task = typeof body?.task === 'string' ? body.task : '';

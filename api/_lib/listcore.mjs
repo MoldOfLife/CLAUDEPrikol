@@ -78,8 +78,10 @@ export function viewFor(/** @type {Block[]} */ blocks, /** @type {string} */ me,
   });
 }
 
-/** For every letter of `b` its place in `a`, or -1: the same start, the same end, the longest common part between. */
-export function match(/** @type {string} */ a, /** @type {string} */ b) {
+/** How much comparing one request may ask for: far more than people type, far less than would keep the server busy. */
+const MATCH_ROOM = 40_000_000;
+/** For every letter of `b` its place in `a`, or -1: the same start, the same end, the longest common part between (while there is `room` for it). */
+export function match(/** @type {string} */ a, /** @type {string} */ b, room = { n: MATCH_ROOM }) {
   /** @type {number[]} */
   const m = new Array(b.length).fill(-1);
   let s = 0, e = 0;
@@ -87,7 +89,8 @@ export function match(/** @type {string} */ a, /** @type {string} */ b) {
   while (s < top && a[s] === b[s]) { m[s] = s; s++; }
   while (e < top - s && a[a.length - 1 - e] === b[b.length - 1 - e]) { e++; m[b.length - e] = a.length - e; }
   const n = a.length - s - e, k = b.length - s - e;
-  if (n < 1 || k < 1 || n * k > 4_000_000) return m;
+  if (n < 1 || k < 1 || n * k > Math.min(4_000_000, room.n)) return m;
+  room.n -= n * k;
   const w = k + 1, t = new Uint16Array((n + 1) * w);
   for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) t[i * w + j] = a[s + i] === b[s + j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
   for (let i = 0, j = 0; i < n && j < k;) {
@@ -101,7 +104,7 @@ export function match(/** @type {string} */ a, /** @type {string} */ b) {
  * What `me` cannot see stays where it is. New letters are `me`'s, unless `known` says the piece was only moved here.
  * @param {Run[]} cur @param {Run[]} base @param {Run[]} next @param {string} me @param {(r: Run) => boolean} known
  */
-export function mergeRuns(cur, base, next, me, known, all = false) {
+export function mergeRuns(cur, base, next, me, known, all = false, room = { n: MATCH_ROOM }) {
   const C = toChars(cur), B = toChars(base), N = [];
   for (const r of next) {
     const w = r.w ?? '';
@@ -114,13 +117,13 @@ export function mergeRuns(cur, base, next, me, known, all = false) {
   const vis = C.flatMap((x, i) => (sees(x, me, all) ? [i] : []));
   const str = (/** @type {Ch[]} */ l) => l.map((x) => x.c).join('');
   const inCur = new Array(B.length).fill(-1);
-  match(str(B), vis.map((i) => C[i].c).join('')).forEach((b, v) => { if (b >= 0) inCur[b] = vis[v]; });
+  match(str(B), vis.map((i) => C[i].c).join(''), room).forEach((b, v) => { if (b >= 0) inCur[b] = vis[v]; });
   /** @type {Map<number, Ch>} */
   const kept = new Map();
   /** @type {Map<number, Ch[]>} */
   const added = new Map();
   let at = -1;
-  match(str(B), str(N)).forEach((b, i) => {
+  match(str(B), str(N), room).forEach((b, i) => {
     if (b >= 0) {
       if (inCur[b] < 0) return;
       at = inCur[b];
@@ -170,6 +173,7 @@ export function applyOps(blocks, ops, me, now, { gone = [], trust = false, all =
   const pool = [...blocks.flatMap((b) => b.r), ...gone].filter((r) => sees(r, me, all));
   const known = (/** @type {Run} */ r) => trust || pool.some((p) => p.by === r.by && (p.w ?? '') === (r.w ?? '') && (p.o ?? '') === (r.o ?? '') && p.s.includes(r.s));
   let out = [...blocks];
+  const room = { n: MATCH_ROOM };
   /** @type {Run[]} */
   const out2 = [];
   for (const op of ops) {
@@ -178,13 +182,13 @@ export function applyOps(blocks, ops, me, now, { gone = [], trust = false, all =
     if (cur) for (const r of cur.r) if (sees(r, me, all)) out2.push(r);
     if (op.k === 'del') {
       if (!cur) continue;
-      const r = mergeRuns(cur.r, op.base, [], me, known, all);
+      const r = mergeRuns(cur.r, op.base, [], me, known, all, room);
       if (r.length) out[i] = { ...cur, r, at: now }; else out.splice(i, 1);
       continue;
     }
     if (!cur) {
       if (op.base && sameRuns(op.base, op.runs)) continue; // someone removed the line; I only changed its look
-      const b = { id: op.id, t: op.t, ...(op.d ? { d: true } : {}), r: mergeRuns([], [], op.runs, me, known, all), at: now };
+      const b = { id: op.id, t: op.t, ...(op.d ? { d: true } : {}), r: mergeRuns([], [], op.runs, me, known, all, room), at: now };
       const a = op.after ? out.findIndex((x) => x.id === op.after) : -1;
       if (op.after && a < 0) out.push(b); else out.splice(a + 1, 0, b);
       continue;
@@ -192,7 +196,7 @@ export function applyOps(blocks, ops, me, now, { gone = [], trust = false, all =
     const t = op.bt === undefined || op.t !== op.bt ? op.t : cur.t;
     const d = op.bd === undefined || op.d !== op.bd ? !!op.d : !!cur.d;
     const { d: _d, ...rest } = cur;
-    out[i] = { ...rest, t, ...(d && t === 'ck' ? { d: true } : {}), r: mergeRuns(cur.r, op.base ?? [], op.runs, me, known, all), at: now };
+    out[i] = { ...rest, t, ...(d && t === 'ck' ? { d: true } : {}), r: mergeRuns(cur.r, op.base ?? [], op.runs, me, known, all, room), at: now };
   }
   return { blocks: out, gone: [...out2, ...gone].filter((r, i, l) => r.s.length < 1000 && l.indexOf(r) === i).slice(0, GONE_MAX) };
 }

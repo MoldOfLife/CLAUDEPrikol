@@ -173,6 +173,21 @@ describe('e-mail subjects', () => {
   });
 });
 
+describe('a request made to keep the server busy', () => {
+  it('comparing has one limit for the whole request; past it only the same start and end are matched', () => {
+    const room = { n: 20 };
+    expect(match('xabcdy', 'xdabcy', room)).toEqual([0, -1, 1, 2, 3, 5]);
+    expect(room.n).toBe(4);
+    expect(match('xabcdy', 'xdabcy', room)).toEqual([0, -1, -1, -1, -1, 5]);
+  });
+  it('what others hid stays even when the limit is reached', () => {
+    const cur: R[] = [{ s: 'abcd', by: 'ion' }, { s: 'тайна', by: 'olga', w: 'danu', o: 'olga' }, { s: 'efgh', by: 'ion' }];
+    const r = mergeRuns(cur, [{ s: 'abcdefgh', by: 'ion' }], [{ s: 'hgfedcba', by: 'boris' }], 'boris', no, false, { n: 0 });
+    expect(r.filter((x: R) => x.w)).toEqual([cur[1]]);
+    expect(textOf(r.filter((x: R) => !x.w))).toBe('hgfedcba');
+  });
+});
+
 describe('/api/lists', () => {
   const ORIGIN = 'https://hos.example.com', NOW = 1_800_000_000_000;
   const ENV: Record<string, string> = {
@@ -198,6 +213,28 @@ describe('/api/lists', () => {
     expect((await call(makeLists({ LISTS_LOCAL: '1', ...ENV }, fetch, memoryStore()), { a: 'index' }, { ...hdr('a@example.com'), cookie: '', 'x-local-person': 'olga' })).status).toBe(401);
     expect((await call(makeLists({}, fetch, memoryStore()), { a: 'index' }, { 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' })).status).toBe(503);
     expect(personOf('c@example.com', ENV.TEAM_NAMES)).toBe('x:c');
+  });
+  it('two allowed e-mails that begin the same are two people: no way into the private list of the other', async () => {
+    const env = { ...ENV, ALLOWED_EMAILS: 'ann@one.example,ann@two.example,a@example.com' }, h = makeLists(env, fetch, memoryStore());
+    const [one, two] = ['ann@one.example', 'ann@two.example'].map(hdr), id = 'list001';
+    const r = await call(h, { a: 'save', id, fresh: true, w: ['danu'], ops: [set('aaaaaa', [{ s: 'тайна', by: 'x' }])] }, one);
+    expect(r.me).toMatch(/^x:ann:[\w-]{6}$/);
+    for (const a of ['get', 'del', 'pin']) expect((await call(h, { a, id }, two)).status).toBe(404);
+    expect((await call(h, { a: 'index' }, two)).lists).toEqual([]);
+    expect((await call(h, { a: 'get', id }, one)).list.blocks[0].r).toEqual([{ s: 'тайна', by: r.me }]);
+  });
+  it('too much in one request: refused by what arrived, not only by what the header says', async () => {
+    const h = makeLists(ENV, fetch, memoryStore()), big = { a: 'index', pad: 'x'.repeat(700_000) };
+    expect((await call(h, big, hdr('a@example.com'))).status).toBe(413);
+    expect((await call(h, { a: 'index' }, { ...hdr('a@example.com'), 'content-length': '700000' })).status).toBe(413);
+  });
+  it('without a sign-in: never on Vercel, and never the real database', async () => {
+    const local = { 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+    const env = { LISTS_LOCAL: '1', AUTH_SECRET: 'x'.repeat(40), KV_REST_API_URL: 'https://db.example.com', KV_REST_API_TOKEN: 't' };
+    const asked: string[] = [], spy = (async (u: string) => { asked.push(u); return new Response('{"result":[]}'); }) as any;
+    expect((await call(makeLists(env, spy), { a: 'index' }, local)).lists).toEqual([]);
+    expect(asked).toEqual([]);
+    expect((await call(makeLists({ ...env, VERCEL: '1' }, spy), { a: 'index' }, local)).status).toBe(503);
   });
   it('Danu writes, Olga sees the hidden line, the third one does not; no e-mail leaves the server', async () => {
     const h = makeLists(ENV, fetch, memoryStore());

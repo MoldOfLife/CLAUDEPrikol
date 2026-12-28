@@ -149,7 +149,10 @@ export async function callback(/** @type {any} */ req, /** @type {any} */ res, c
   if (!cfg.ready) return redirect(res, '/?auth=off');
   const names = cookieNames(cfg.origin);
   const clearState = cookie(names.state, '', 0, cfg.origin);
-  const fail = (/** @type {string} */ why) => redirect(res, `/?auth=${why}`, [clearState]);
+  const fail = (/** @type {string} */ why) => {
+    console.warn(`[auth] sign-in refused: ${why}`); // so that the owner can see attempts; never the e-mail or the address
+    return redirect(res, `/?auth=${why}`, [clearState]);
+  };
   const url = new URL(req.url ?? '', 'http://x');
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state') ?? '';
