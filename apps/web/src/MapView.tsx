@@ -27,7 +27,7 @@ const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 4
 
 // North America and the ocean around it: tight bounds pinned the centre on tall phones, so they are loose
 const US_MAX: [[number, number], [number, number]] = [[-179.9, -60], [0, 84]]; // MapLibre misreads a west edge past -180
-const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Addresses US DOT NAD, county GIS, US Census, OSM · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
+const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Addresses US DOT NAD, <a href="/address-credits.txt" target="_blank" rel="noopener noreferrer">county GIS</a>, US Census, OSM · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
 type LL = [number, number]; // [lat, lon], like the rest of the app
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';

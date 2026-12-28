@@ -28,6 +28,8 @@ const checked = JSON.parse(readFileSync(join(root, 'scripts/address-sources.chec
 
 /** Not in the National Address Database, or only some of their counties are. */
 const STATES = ['ca', 'fl', 'ga', 'hi', 'la', 'mi', 'ms', 'nh', 'nv', 'pa', 'sc', 'sd', 'wy'];
+/** Their terms do not allow use by a company ("Not for commercial use or resale"): scripts/build-address-credits.mjs checks the rest. */
+const NOT_FOR_US = new Set(['pa/bucks']);
 /** Services that moved since OpenAddresses last looked. */
 const OVERRIDE = {
   'nv/clark': { url: 'https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/Address/MapServer/2', kind: 'i', num: 'strno', street: ['strdir', 'strname', 'strtype'], city: 'City', zip: '' },
@@ -83,6 +85,7 @@ const seen = new Set();
 for (const st of STATES) {
   for (const f of readdirSync(join(OA, 'sources/us', st)).filter((x) => x.endsWith('.json')).sort()) {
     const file = f.slice(0, -5);
+    if (NOT_FOR_US.has(`${st}/${file}`)) continue;
     let j;
     try { j = JSON.parse(readFileSync(join(OA, 'sources/us', st, f), 'utf8')); } catch { continue; }
     (j.layers?.addresses ?? []).forEach((l, i) => {

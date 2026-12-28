@@ -384,7 +384,6 @@ export const SOURCES = [
   [[-76.46,40.12,-75.51,40.7],"https://services3.arcgis.com/dGYe1jDYrTw1wwpc/arcgis/rest/services/Berks_County_SSAP_Public/FeatureServer/0","s","BLDG_NUM",["ST_PREFIX","ST_NAME","ST_TYPE","ST_SUFFIX"],"CITY","ZIP_CODE","pa/berks"],
   [[-78.64,40.22,-78.1,40.76],"https://mapservices.pasda.psu.edu/server/rest/services/pasda/BlairCounty/MapServer/0","i","Add_Number",["StreetFull"],"","","pa/blair"],
   [[-76.95,41.52,-76.1,42.02],"https://bcmaps.bradfordco.org/arcgis/rest/services/Address_Points/MapServer/0","a","FullAddr",[],"PO","ZIP","pa/bradford"],
-  [[-75.5,40.03,-74.7,40.63],"https://services3.arcgis.com/SP47Tddf7RK32lBU/ArcGIS/rest/services/Bucks_County_Site_Address_Points/FeatureServer/0","s","Add_Number",["St_PreMod","St_PreDir","St_PreTyp","St_PreSep","St_Name","St_PosTyp","St_PosDir","St_PosMod"],"MSAGComm","Post_Code","pa/bucks"],
   [[-80.19,40.65,-79.67,41.19],"https://geo.co.butler.pa.us/server/rest/services/PAT/Roadway/FeatureServer/0","i","Add_Number",["FULLNAME"],"Post_Comm","Post_Code","pa/butler"],
   [[-79.08,40.22,-78.33,40.74],"https://services1.arcgis.com/Fw15y9AZK02r2ZNA/ArcGIS/rest/services/GIS_Layers/FeatureServer/2","s","ADDRNUM",["FULLNAME"],"MUNICIPALITY","ZIP","pa/cambria"],
   [[-76.02,40.72,-75.45,41.15],"https://gis.carboncounty.com/arcgis/rest/services/Address_Points_2019/FeatureServer/0","s","HouseNumber",["PreDirectional","PreType","StreetName","PostType","PostTypeSuffix","PostDirectional"],"PostalCity","Zip","pa/carbon"],
