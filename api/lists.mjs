@@ -15,6 +15,7 @@
  */
 import { createHash } from 'node:crypto';
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
+import { readJson } from './_lib/body.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
 import { geminiSubjects, GeminiError } from './_lib/gemini.mjs';
 import { applyOps, checkOps, byHand, checkWho, MAX_BLOCKS, needsAi, okId, openText, seesList, textOf, viewFor, WEEK_MS } from './_lib/listcore.mjs';
@@ -25,15 +26,22 @@ export const MAX_BODY = 600_000;
 const MAX_LIST = 400_000;
 export const LIMITS = { perUserMinute: 240, perIpMinute: 900, aiUserMinute: 10, aiUserDay: 150 };
 
-/** Who is who: TEAM_NAMES="sveat=a@b.com, olga=c@d.com". Someone not in it is shown by the start of the e-mail. */
-export function personOf(/** @type {string} */ email, names = '') {
+const hash = (/** @type {string} */ s) => createHash('sha256').update(s).digest('base64url').slice(0, 12);
+const short = (/** @type {string} */ email) => `x:${email.split('@')[0].replace(/[^\w.+-]/g, '').slice(0, 30)}`;
+
+/**
+ * Who is who: TEAM_NAMES="sveat=a@b.com, olga=c@d.com". Someone not in it is shown by the start of the e-mail.
+ * Two allowed e-mails may begin the same (ann@one.com, ann@two.com): each then gets an ending of its own,
+ * otherwise they would be one person here and read each other's private lists.
+ */
+export function personOf(/** @type {string} */ email, names = '', allowed = /** @type {Iterable<string>} */ ([])) {
   for (const p of names.split(/[,;\n]+/)) {
     const [id, mail] = p.split('=').map((x) => x.trim().toLowerCase());
     if (mail === email && TEAM.includes(id)) return id;
   }
-  return `x:${email.split('@')[0].replace(/[^\w.+-]/g, '').slice(0, 30)}`;
+  const id = short(email);
+  return [...allowed].some((e) => e !== email && short(e) === id) ? `${id}:${hash(email).slice(0, 6)}` : id;
 }
-const hash = (/** @type {string} */ s) => createHash('sha256').update(s).digest('base64url').slice(0, 12);
 
 export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetch, store = /** @type {any} */ (null)) {
   const ipMinute = makeLimiter(LIMITS.perIpMinute, 60_000), userMinute = makeLimiter(LIMITS.perUserMinute, 60_000);
@@ -42,18 +50,10 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
   const db = (/** @type {string} */ secret, /** @type {boolean} */ local) => {
     if (kept) return kept;
     const at = storeEnv(env);
-    if (at && secret.length >= 32) kept = redisStore(at, secret, fetchImpl); else if (local) kept = memoryStore();
+    // without a sign-in there is only the memory: the real lists are never opened to people nobody has checked
+    if (local) kept = memoryStore(); else if (at && secret.length >= 32) kept = redisStore(at, secret, fetchImpl);
     return kept;
   };
-
-  async function readBody(/** @type {any} */ req) {
-    if (Number(req.headers?.['content-length'] ?? 0) > MAX_BODY) throw new Error('big');
-    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body; // Vercel parsed it
-    let size = 0;
-    const chunks = [];
-    for await (const c of req) { size += c.length; if (size > MAX_BODY) throw new Error('big'); chunks.push(c); }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
-  }
 
   /** Out of date or not for me: the same answer, so nobody learns that the list is there. */
   const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now, /** @type {boolean} */ all) => l.at + WEEK_MS > now && seesList(l, me, all);
@@ -61,7 +61,7 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
   return async function handler(/** @type {any} */ req, /** @type {any} */ res, now = Date.now()) {
     const cfg = authConfig(env);
     // only the dev server on this computer sets LISTS_LOCAL (vite.config.ts): there is no sign-in there, the page says who it is
-    const local = env.LISTS_LOCAL === '1' && !cfg.ready;
+    const local = env.LISTS_LOCAL === '1' && !env.VERCEL && !cfg.ready;
     if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return sendJson(res, 405, { error: 'method' }); }
     if (!local && !cfg.ready) return sendJson(res, 503, { error: 'auth-off' });
     if (local ? req.headers?.['sec-fetch-site'] !== 'same-origin' : (!sameOrigin(req, cfg.origin) || (!req.headers?.['sec-fetch-site'] && !req.headers?.origin))) {
@@ -71,13 +71,13 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
     const email = local ? null : sessionEmail(req, cfg, now);
     if (!local && !email) return sendJson(res, 401, { error: 'signin' });
     const asked = String(req.headers?.['x-local-person'] ?? '');
-    const me = email ? personOf(email, String(env.TEAM_NAMES ?? '')) : TEAM.includes(asked) ? asked : TEAM[3];
+    const me = email ? personOf(email, String(env.TEAM_NAMES ?? ''), cfg.allowed) : TEAM.includes(asked) ? asked : TEAM[3];
     if (!ipMinute(clientKey(req), now) || !userMinute(me, now)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate' }); }
     const s = db(cfg.secret, local);
     if (!s) return sendJson(res, 503, { error: 'store-off' });
 
     let body;
-    try { body = await readBody(req); } catch (e) {
+    try { body = await readJson(req, MAX_BODY); } catch (e) {
       const big = e instanceof Error && e.message === 'big';
       return sendJson(res, big ? 413 : 400, { error: big ? 'size' : 'input' });
     }

@@ -11,6 +11,8 @@
  * Safety as in census.mjs: strict input, fixed hosts, per-IP limit, timeouts, no addresses in logs,
  * keys only from the server environment (never sent to the page).
  */
+import { readJson } from './_lib/body.mjs';
+import { mayCall } from './_lib/gate.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
 
 const M_PER_MI = 1609.344;
@@ -342,26 +344,15 @@ function send(/** @type {any} */ res, /** @type {number} */ status, /** @type {u
   res.end(JSON.stringify(body));
 }
 
-async function readBody(/** @type {any} */ req, max = 16_384) {
-  if (req.body && typeof req.body === 'object') return req.body; // Vercel parses JSON itself
-  let size = 0;
-  const chunks = [];
-  for await (const c of req) {
-    size += c.length;
-    if (size > max) throw new Error('too big');
-    chunks.push(c);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
-}
-
 /** Node / Vercel handler: (req, res). */
 export default async function handler(/** @type {any} */ req, /** @type {any} */ res) {
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { error: 'method' }); }
   if (req.headers?.['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'origin' });
   if (!String(req.headers?.['content-type'] ?? '').startsWith('application/json')) return send(res, 415, { error: 'type' });
+  if (!mayCall(req)) return send(res, 401, { error: 'signin' });
   if (!limit(clientKey(req))) { res.setHeader('Retry-After', '60'); return send(res, 429, { error: 'rate' }); }
   let body;
-  try { body = await readBody(req); } catch { return send(res, 400, { error: 'input' }); }
+  try { body = await readJson(req, 16_384); } catch { return send(res, 400, { error: 'input' }); }
   const r = validRequest(body);
   if (!r) return send(res, 400, { error: 'input' });
   try {

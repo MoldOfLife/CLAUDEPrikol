@@ -75,23 +75,35 @@ const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apo
 const decodeXml = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) =>
   e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e] ?? m);
 
-/** WordprocessingML -> lines; table cells are separated by a tab, so columns stay apart. */
+/** Without the spaces at the end (by hand: a search pattern would crawl on a long run of spaces). */
+function rtrim(s: string): string {
+  let e = s.length;
+  while (e && (s[e - 1] === ' ' || s[e - 1] === '\t')) e--;
+  return s.slice(0, e);
+}
+
+/** WordprocessingML -> lines; table cells are separated by a tab, so columns stay apart. One pass: a made-up file cannot hang the page. */
 export function wordXmlText(xml: string): string {
-  let out = '';
+  const lines: string[] = [];
+  let row = '';
+  const end = () => { lines.push(rtrim(row)); row = ''; };
   let inText = false, cellDepth = 0;
-  const re = /<(\/?)(w:p|w:tr|w:tc|w:t|w:tab|w:br|w:cr)\b[^>]*?(\/?)>|([^<]+)|<[^>]*>/g;
+  // a tag never holds another "<", so an unfinished one stops at the next
+  const re = /<(\/?)(w:p|w:tr|w:tc|w:t|w:tab|w:br|w:cr)\b[^<>]*>|([^<]+)|<[^<>]*>?/g;
   for (let m; (m = re.exec(xml));) {
-    const [, close, tag, self, text] = m;
-    if (text !== undefined) { if (inText) out += decodeXml(text); continue; }
+    const [all, close, tag, text] = m;
+    if (text !== undefined) { if (inText) row += decodeXml(text); continue; }
     if (!tag) continue;
+    const self = all.endsWith('/>');
     if (tag === 'w:t') inText = !close && !self;
-    else if (tag === 'w:tab' && !close) out += '\t';
-    else if ((tag === 'w:br' || tag === 'w:cr') && !close) out += cellDepth ? ' ' : '\n';
-    else if (tag === 'w:tc') { if (close) { cellDepth--; out += '\t'; } else if (!self) cellDepth++; }
-    else if (tag === 'w:p' && close) out += cellDepth ? ' ' : '\n';
-    else if (tag === 'w:tr' && close) out = out.replace(/\t$/, '') + '\n';
+    else if (tag === 'w:tab' && !close) row += '\t';
+    else if ((tag === 'w:br' || tag === 'w:cr') && !close) { if (cellDepth) row += ' '; else end(); }
+    else if (tag === 'w:tc') { if (close) { cellDepth--; row += '\t'; } else if (!self) cellDepth++; }
+    else if (tag === 'w:p' && close) { if (cellDepth) row += ' '; else end(); }
+    else if (tag === 'w:tr' && close) end();
   }
-  return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  end();
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** Headers first, then the body, then footers (the letterhead usually lives in the header). */

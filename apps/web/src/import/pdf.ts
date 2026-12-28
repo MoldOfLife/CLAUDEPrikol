@@ -1,7 +1,7 @@
 /**
  * PDF pages: text with its position (so lines and columns survive), and a picture of each page for the
  * preview and for scanned pages. pdf.js is passed in (browser build in the page, legacy build in tests).
- * pdf.js 5 never evaluates code; document scripts are off and the scripting engine is not served.
+ * pdf.js never evaluates code here: document scripts are off, the scripting engine is not served, the CSP forbids eval.
  */
 import type { Line } from './rateCon';
 import { joinRows } from './rateCon';
@@ -13,6 +13,8 @@ export class PdfError extends Error { constructor(public code: 'password' | 'bro
 
 /** A page with less text than this is treated as a scan and read from its picture. */
 export const SCAN_CHARS = 25;
+/** Pieces of text on one page (a full page has a few hundred): a file with more was made to hang the page. */
+const MAX_PIECES = 30_000;
 
 export async function pdfPages(pdfjs: PdfJs, data: Uint8Array, opts: { maxPages: number; base?: string; signal?: AbortSignal }): Promise<{ pages: PdfPage[]; close: () => Promise<void> }> {
   const task = pdfjs.getDocument({
@@ -36,6 +38,7 @@ export async function pdfPages(pdfjs: PdfJs, data: Uint8Array, opts: { maxPages:
     const page = await doc.getPage(n);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
+    if (tc.items.length > MAX_PIECES) { void task.destroy(); throw new PdfError('broken'); }
     const words: Line[] = [];
     let chars = 0;
     for (const it of tc.items) {

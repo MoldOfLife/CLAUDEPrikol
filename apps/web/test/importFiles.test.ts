@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { docxText, unzipText, ZipError } from '../src/import/docx';
+import { docxText, unzipText, wordXmlText, ZipError } from '../src/import/docx';
 import { pdfPages, PdfError } from '../src/import/pdf';
 import { parseRateCon } from '../src/import/rateCon';
+import { MAX_TEXT, readText } from '../src/import/read';
 import { DOCS, score } from './fixtures/rateCons';
 
 const NOW = Date.UTC(2026, 11, 20, 18);
@@ -44,5 +45,23 @@ describe('DOCX', () => {
   });
   it('a broken file is refused', async () => {
     await expect(docxText(new Uint8Array([0x50, 0x4b, 3, 4, 1, 2, 3]))).rejects.toBeInstanceOf(ZipError);
+  });
+});
+
+describe('files made to hang the page', () => {
+  const ms = (f: () => unknown) => { const a = performance.now(); f(); return performance.now() - a; };
+  it('Word text: unfinished tags, endless spaces and rows take one pass (this took 15 s and more)', () => {
+    expect(ms(() => wordXmlText('<w:p '.repeat(400_000)))).toBeLessThan(1500);
+    expect(ms(() => wordXmlText(`<w:t>${' '.repeat(2_000_000)}x</w:t>`))).toBeLessThan(1500);
+    expect(ms(() => wordXmlText('<w:tr><w:tc><w:p><w:t>a</w:t></w:p></w:tc></w:tr>'.repeat(50_000)))).toBeLessThan(1500);
+  });
+  it('Word text: cells, tabs, breaks and empty lines as before', () => {
+    const p = (s: string) => `<w:p w:rsidR="1"><w:r><w:t xml:space="preserve">${s}</w:t></w:r></w:p>`;
+    expect(wordXmlText(`${p('A &amp; B  ')}<w:tbl><w:tr><w:tc>${p('x')}</w:tc><w:tc>${p('y')}${p('z')}</w:tc></w:tr></w:tbl><w:p/><w:p></w:p><w:p></w:p><w:p></w:p><w:p><w:t>1</w:t><w:tab/><w:t>2</w:t><w:br/><w:t>3</w:t></w:p>`))
+      .toBe('A & B\nx \ty z\n\n1\t2\n3');
+  });
+  it('one endless line and a too long text', () => {
+    for (const s of ['a.', '555-', ' ', '\t']) expect(ms(() => parseRateCon(s.repeat(200_000) + 'x', NOW))).toBeLessThan(1500);
+    expect(() => readText('x'.repeat(MAX_TEXT + 1))).toThrow('broken');
   });
 });

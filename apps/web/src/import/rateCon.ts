@@ -346,9 +346,11 @@ function readStop(kind: 'pickup' | 'delivery', head: Line, body: Line[], now: nu
 }
 
 // ---- the whole document ----
+/** Only this much of a line is searched for fields: they stand at its start, and the search patterns are slow on endless lines. */
+const MAX_LINE = 2000;
 export function parseRateCon(input: Line[] | string, now = Date.now()): RateCon {
   const raw = typeof input === 'string' ? textLines(input) : input;
-  const lines = splitColumns(raw.map((l) => ({ ...l, text: l.text.normalize('NFKC').replace(/\u00a0/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[ \t]+$/g, '') })));
+  const lines = splitColumns(raw.map((l) => ({ ...l, text: l.text.slice(0, MAX_LINE).normalize('NFKC').replace(/\u00a0/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[ \t]+$/g, '') })));
   const out: RateCon = { stops: [] };
 
   // stops: a header line starts one; the next header (any kind) ends it

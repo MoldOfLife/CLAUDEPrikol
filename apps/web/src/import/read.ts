@@ -9,6 +9,8 @@ import { OCR_BASE } from './base';
 
 export const MAX_BYTES = 20 * 1024 * 1024;
 export const MAX_PAGES = 10;
+/** Letters in the whole document (ten full pages are ~50 000): more is not a rate confirmation and would only hang the page. */
+export const MAX_TEXT = 1_000_000;
 
 export type Kind = 'text' | 'pdf' | 'docx' | 'image' | 'doc' | 'unknown';
 export type ReadCode = 'tooBig' | 'tooManyPages' | 'oldDoc' | 'password' | 'empty' | 'broken' | 'unknown' | 'canceled';
@@ -44,6 +46,7 @@ const check = (signal?: AbortSignal) => { if (signal?.aborted) throw new ReadErr
 
 /** Pasted or typed text. */
 export function readText(text: string): ReadResult {
+  if (text.length > MAX_TEXT) throw new ReadError('broken');
   if (!text.trim()) throw new ReadError('empty');
   return { lines: textLines(text), pages: [], ocr: false, kinds: ['text'] };
 }
@@ -58,7 +61,11 @@ export async function readFiles(files: File[], onProgress: Progress, signal?: Ab
   if (total > MAX_BYTES) throw new ReadError('tooBig');
   const out: ReadResult = { lines: [], pages: [], ocr: false, kinds: [] };
   const pictures: { page: number; src: Blob | HTMLCanvasElement }[] = [];
-  let page = 0;
+  let page = 0, letters = 0;
+  const add = (list: Line[]) => {
+    for (const l of list) { letters += l.text.length + 1; if (letters > MAX_TEXT) throw new ReadError('broken'); out.lines.push({ ...l, page }); }
+  };
+  const addText = (text: string) => { if (text.length > MAX_TEXT) throw new ReadError('broken'); add(textLines(text)); };
   try {
     onProgress(0, 'open');
     for (const f of files) {
@@ -72,13 +79,13 @@ export async function readFiles(files: File[], onProgress: Progress, signal?: Ab
       if (kind === 'text') {
         const text = new TextDecoder().decode(buf);
         page++;
-        out.lines.push(...textLines(text).map((l) => ({ ...l, page })));
+        addText(text);
       } else if (kind === 'docx') {
         const { docxText, ZipError } = await import('./docx');
         let text: string;
         try { text = await docxText(buf); } catch (e) { throw e instanceof ZipError ? new ReadError('broken') : e; }
         page++;
-        out.lines.push(...textLines(text).map((l) => ({ ...l, page })));
+        addText(text);
       } else if (kind === 'image') {
         if (++page > MAX_PAGES) throw new ReadError('tooManyPages');
         pictures.push({ page, src: f });
@@ -104,7 +111,7 @@ export async function readFiles(files: File[], onProgress: Progress, signal?: Ab
               if (blob) out.pages[page - 1] = { url: URL.createObjectURL(blob), w: canvas.width, h: canvas.height };
             }
             if (scan && canvas) pictures.push({ page, src: canvas });
-            else out.lines.push(...p.lines.map((l) => ({ ...l, page })));
+            else add(p.lines);
           }
         } finally { await doc.close(); }
       }
