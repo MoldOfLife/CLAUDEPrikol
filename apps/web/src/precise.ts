@@ -14,8 +14,8 @@
  */
 import { compareAddress, parseUsAddress, sameStreet, streetKey, type Candidate, type Mismatch, type ParsedAddress } from './addressMatch';
 
-/** How exactly the point marks the property, best first. */
-export type Precision = 'building' | 'point' | 'range' | 'street' | 'area';
+/** How exactly the point marks the property, best first. `near`: from a business listing, usually within 100 m. */
+export type Precision = 'building' | 'point' | 'range' | 'near' | 'street' | 'area';
 
 export interface PreciseFields {
   precision?: Precision;
@@ -38,7 +38,7 @@ export interface PreciseFields {
 
 export interface P extends PreciseFields { label: string; sub: string; lat: number; lon: number; exact?: boolean; coords?: boolean }
 
-export const PRECISION_RANK: Record<Precision, number> = { building: 5, point: 4, range: 3, street: 1, area: 0 };
+export const PRECISION_RANK: Record<Precision, number> = { building: 5, point: 4, range: 3, near: 2.5, street: 1, area: 0 };
 /** Census address ranges are current official data; OSM's own ranges are older copies of them. The same for points of the address offices. */
 const rank = (p: P) => PRECISION_RANK[p.precision ?? 'area']
   + (p.precision === 'range' && p.src?.includes('census') ? 0.5 : 0) + (p.precision === 'point' && p.src?.includes('official') ? 0.5 : 0);
@@ -54,7 +54,7 @@ export function rate<T extends P>(want: ParsedAddress, list: T[]): T[] {
   return list.map((p) => {
     if (!want.number) return p;
     const issues = p.cand ? compareAddress(want, p.cand) : ['number' as Mismatch];
-    const located = p.precision === 'building' || p.precision === 'point' || p.precision === 'range';
+    const located = p.precision === 'building' || p.precision === 'point' || p.precision === 'range' || p.precision === 'near';
     return { ...p, issues, exact: issues.length === 0 && located };
   });
 }

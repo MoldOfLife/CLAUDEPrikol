@@ -1,4 +1,4 @@
-import { haversine, type Place } from './geo';
+import { haversine, reversePlace, type Place } from './geo';
 import { cityState } from './PlaceInput';
 
 /**
@@ -88,4 +88,22 @@ export async function truckLocation(p: Place, signal?: AbortSignal, county = cou
   const town = near ? `${near.town.name}, ${near.town.st}` : '';
   if (near && near.miles <= COUNTY_MILES) return town;
   return (await county(p.lat, p.lon, signal)) ?? town ?? '';
+}
+
+/** The nearest town as a place name for a bare point, from the site's own list: no request, nothing leaves the browser. */
+export async function townPlace(lat: number, lon: number): Promise<Place | null> {
+  const n = nearestTown(lat, lon, await loadTowns());
+  return n ? { label: `${n.town.name}, ${n.town.st}`, sub: '', lat, lon } : null;
+}
+
+/** How long a point on the map waits for the name of its street before it gets the name of the nearest town. */
+const NAME_MS = 600;
+/** What stands at a point (null: outside the US). A slow name service does not hold the point. */
+export async function placeAt(lat: number, lon: number): Promise<Place | null> {
+  const name = reversePlace(lat, lon);
+  const late = Symbol('late');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const first = await Promise.race([name, new Promise<typeof late>((r) => { timer = setTimeout(() => r(late), NAME_MS); })]);
+  clearTimeout(timer);
+  return first === late ? (await townPlace(lat, lon)) ?? name : first;
 }

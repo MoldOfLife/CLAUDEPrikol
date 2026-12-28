@@ -246,7 +246,7 @@ export async function findSite(p: P, want: ParsedAddress, signal?: AbortSignal, 
   const hit = memGet<Site>(`b|${key}`) ?? storeGet<any>('buildings', key, DAY);
   if (hit) return { building: okBuilding(hit.building), entry: okAccess(hit.entry), under: okBuilding(hit.under) };
   return shared(`b|${key}`, async (sig) => {
-    const R = p.precision === 'range' || p.precision === 'street' ? 350 : 150;
+    const R = p.precision === 'range' || p.precision === 'near' || p.precision === 'street' ? 350 : 150;
     let els: OsmEl[] = [], site: Site | null = null;
     try { // the map's own tiles: fast, always there
       for (const m of [AROUND_M, OWN_STREET_M]) { // a second look only when the street is not among the nearest ones

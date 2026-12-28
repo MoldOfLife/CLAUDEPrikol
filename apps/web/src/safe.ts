@@ -35,7 +35,7 @@ export const finiteIn = (v: unknown, lo: number, hi: number): number | null =>
 export const clampNum = (v: unknown, lo: number, hi: number, fallback = lo): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
-const PRECISIONS = ['building', 'point', 'range', 'street', 'area'] as const;
+const PRECISIONS = ['building', 'point', 'range', 'near', 'street', 'area'] as const;
 const MISMATCHES = ['number', 'street', 'state', 'zip', 'city'] as const;
 export interface CleanPlace {
   label: string; sub: string; lat: number; lon: number; coords?: boolean; exact?: boolean;

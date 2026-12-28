@@ -7,7 +7,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { formatDayInTz, formatInTz, formatTimeInTz } from '@hos/engine';
 import { fmtDuration, useI18n, type I18n } from './i18n';
-import { cumulative, mercatorCum, pointAtMiles, reversePlace, type Place, type Route } from './geo';
+import { placeAt } from './nearCity';
+import { cumulative, mercatorCum, pointAtMiles, type Place, type Route } from './geo';
 import { iconFor } from './weather';
 import { BRAND_TAG } from './stopsData';
 import { matchesFilter } from './alongRoute';
@@ -27,7 +28,7 @@ const LOWER48: [[number, number], [number, number]] = [[-124.8, 24.4], [-66.9, 4
 
 // North America and the ocean around it: tight bounds pinned the centre on tall phones, so they are loose
 const US_MAX: [[number, number], [number, number]] = [[-179.9, -60], [0, 84]]; // MapLibre misreads a west edge past -180
-const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Addresses US DOT NAD, <a href="/address-credits.txt" target="_blank" rel="noopener noreferrer">county GIS</a>, US Census, OSM · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
+const ATTR = 'Map &copy; OpenFreeMap, OpenStreetMap · Routing HERE / Valhalla / OSRM · Addresses Overture Maps, US DOT NAD, <a href="/address-credits.txt" target="_blank" rel="noopener noreferrer">county GIS</a>, US Census, OSM · Weather Open-Meteo, NWS · Truck parking FHWA NTAD';
 type LL = [number, number]; // [lat, lon], like the rest of the app
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
@@ -286,7 +287,7 @@ export function MapView() {
       const { start: st, stops: ss } = trip.get();
       const empty = ss.find((x) => !x.place);
       if (st && !empty) return;
-      const p = await reversePlace(e.lngLat.lat, e.lngLat.lng);
+      const p = await placeAt(e.lngLat.lat, e.lngLat.lng);
       if (!p) { flash(tRef.current.usOnly); return; }
       if (!trip.get().start) setStart(p);
       else if (empty) setStopPlace(empty.id, p);
@@ -380,7 +381,7 @@ export function MapView() {
     stopMarkers.current = [];
     const drag = (m: Marker, prev: Place, apply: (p: Place) => void) => m.on('dragend', async () => {
       const ll = m.getLngLat();
-      const np = await reversePlace(ll.lat, ll.lng);
+      const np = await placeAt(ll.lat, ll.lng);
       if (!np) { flash(tRef.current.usOnly); m.setLngLat([prev.lon, prev.lat]); return; }
       apply(np);
     });
