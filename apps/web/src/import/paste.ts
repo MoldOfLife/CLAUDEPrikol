@@ -24,3 +24,11 @@ export function pasteAction(data: { files: ArrayLike<File>; getData: (t: string)
   if (text.trim().length >= LONG_TEXT || (lines >= 3 && text.trim().length >= 30)) return { kind: 'text', text };
   return { kind: 'none' };
 }
+
+/**
+ * Whose picture is it? A single picture belongs to the driver's hours when it lands on the ELD line, or anywhere
+ * while the hours are being filled in; everything else (PDF, several files, another step) is a rate confirmation.
+ */
+export function pictureFor(files: File[], onEldLine: boolean, hoursOpen: boolean): 'eld' | 'import' {
+  return files.length === 1 && /^image\//.test(files[0].type) && (onEldLine || hoursOpen) ? 'eld' : 'import';
+}

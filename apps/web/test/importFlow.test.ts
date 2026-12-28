@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { apptTimes, deadlineOf } from '../src/apptTime';
 import { formFrom, routeFrom } from '../src/import/fill';
-import { pasteAction, LONG_TEXT } from '../src/import/paste';
+import { pasteAction, pictureFor, LONG_TEXT } from '../src/import/paste';
 import { kindOf, MAX_BYTES, MAX_PAGES } from '../src/import/read';
 import { parseRateCon } from '../src/import/rateCon';
 import { verdictOf } from '../src/ResultView';
@@ -23,6 +23,19 @@ describe('paste rules', () => {
     expect(pasteAction(clip(DOCS[0].text), false).kind).toBe('text');
     expect(pasteAction(clip('Dallas, TX'), false).kind).toBe('none');
     expect(pasteAction(clip('x'.repeat(LONG_TEXT - 1)), false).kind).toBe('none');
+  });
+});
+
+describe('a pasted picture: driver hours or a rate confirmation', () => {
+  const pdf = new File(['%PDF'], 'rc.pdf', { type: 'application/pdf' });
+  it('on the ELD line, or while the hours step is open: the hours', () => {
+    expect(pictureFor([png], true, false)).toBe('eld');
+    expect(pictureFor([png], false, true)).toBe('eld');
+  });
+  it('before the hours step, a PDF or several pictures: the import, as before', () => {
+    expect(pictureFor([png], false, false)).toBe('import');
+    expect(pictureFor([pdf], true, true)).toBe('import');
+    expect(pictureFor([png, png], true, true)).toBe('import');
   });
 });
 
