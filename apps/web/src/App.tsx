@@ -518,23 +518,29 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   /**
    * The order on the screen is over: the route, the rate con with everything read from it, typed miles, the
    * calculation, the AI answers (their block goes, its requests are cancelled) and the copies in the browser.
-   * The server keeps nothing. The driver's hours stay: they belong to the driver, not to the order.
+   * The server keeps nothing. The driver's hours, status and rest go too: the next load usually has another driver.
    * Returns the way back, for the few seconds Undo is on screen.
    */
   function endOrder(): () => void {
-    const prevDoc = loadDoc.get(), prevMiles = vals.miles, prevOrder = tripOrder.get();
+    const prevDoc = loadDoc.get(), prevOrder = tripOrder.get();
+    const { miles, drive, shift, cycle } = vals, prevStatus = status, prevRest = restRaw, prevGap = eldGap, prevShift = shiftOn;
     const undoRoute = clearRoute();
     loadDoc.set(null); tripOrder.set(null);
-    set('miles', '');
+    setVals((p) => ({ ...p, miles: '', drive: '', shift: '', cycle: '' }));
+    setStatus('drive'); setRestMin(0); setEldGap({}); setShiftOn(false);
     tripScroll.current = 0; if (bodyRef.current) bodyRef.current.scrollTop = 0;
     setImportIn(null); setBroker(false); setSaveSheet(false);
-    setEldIn(null); eldKept.current = null; setEldBusy(false); calcAfterEld.current = false; // the screenshot goes; the hours stay with the driver
+    setEldIn(null); eldKept.current = null; setEldBusy(false); calcAfterEld.current = false; eldUndo.current = null;
     setOrderN((n) => n + 1); // fields and AI answers start from nothing
     setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
     // after the page has let go of its requests: stop what is left, forget addresses, miles and routes,
     // and take the map away from the old address
     window.setTimeout(() => { clearCaches(true); trip.set((x) => ({ focus: null, fit: x.fit + 1 })); }, 0);
-    return () => { undoRoute(); loadDoc.set(prevDoc); tripOrder.set(prevOrder); set('miles', prevMiles); };
+    return () => {
+      undoRoute(); loadDoc.set(prevDoc); tripOrder.set(prevOrder);
+      setVals((p) => ({ ...p, miles, drive, shift, cycle }));
+      setStatus(prevStatus); setRestMin(prevRest); setEldGap(prevGap); setShiftOn(prevShift);
+    };
   }
   function newTrip() {
     undoRef.current = endOrder();
