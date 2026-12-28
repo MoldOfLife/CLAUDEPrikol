@@ -123,7 +123,11 @@ export async function searchLive(q: string, signal: AbortSignal | undefined, onU
       return [...list, ...towns.rest.filter((r) => !town(r, list))].slice(0, 7);
     }
     // every answer is checked against the request; the same address from several services becomes one entry
-    return order(mergeSame(rate(want, [...own, ...census, ...nom, ...fuzzy]))).slice(0, 7);
+    const begun = own.filter((p) => p.begun), same = (a: Place, b: Place) => !!a.street && !!b.street && a.number === b.number && sameStreet(a.street, b.street) && near(a, b, 1500);
+    const rated = order(mergeSame(rate(want, [...own.filter((p) => !p.begun), ...census, ...nom, ...fuzzy])));
+    // an address that is still being typed: what it may become comes before answers that differ from the text
+    const sure = rated.filter((p) => p.exact), rest = rated.filter((p) => !p.exact && !begun.some((b) => same(b, p)));
+    return [...sure, ...begun.filter((b) => !sure.some((p) => same(b, p))), ...rest].slice(0, 7);
   };
   const emit = () => { if (!signal?.aborted) { const l = merged(); if (l.length) onUpdate(l, false); } };
   if (addr) {

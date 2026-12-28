@@ -32,6 +32,8 @@ export interface PreciseFields {
   footprint?: [number, number][];
   /** answer parts used for the check (not stored) */
   cand?: Candidate;
+  /** the address is still being typed and this is one it may become: no contradiction, not confirmed either (not stored) */
+  begun?: boolean;
   /** which services gave this answer (not stored) */
   src?: string[];
 }

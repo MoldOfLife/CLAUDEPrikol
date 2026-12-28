@@ -1,7 +1,7 @@
 """
 The site's address database, step 2 of 3: business listings meet the points of the address offices.
 
-  python3 build.py <folder of fetch.py>   ->  <folder>/rows.tsv, <folder>/towns.tsv
+  python3 build.py <folder of fetch.py>   ->  <folder>/rows.tsv, <folder>/zipcity.tsv, <folder>/towns.tsv
 
 An address gets into the database when a business is listed there, or when it stands on a street with warehouses, plants or
 carriers. Where the address office has a point for it, that point is taken; else the listing's own (marked, less exact);
@@ -50,12 +50,17 @@ c.execute(f"""create or replace table biz as select n, key, dir, any_value(f1) f
   from biz0 join names using(raw) where zip is not null and zip<>'' group by n, key, dir, zip, st""")
 say('business addresses', one('select count(*), sum(freight::int) from biz'))
 
+# only what may be needed: the number and name of a listing, or a street with freight on it (125 million points are too many to sort)
+c.execute("create or replace table fst as select key, zip, st, count(*) k from biz where freight group by key, zip, st")
+c.execute("""create or replace table off1 as select o.n, m.key, m.dir, m.f1, m.disp, o.zip, o.st, o.city, o.lon, o.lat from off0 o join names m using(raw)
+  where (o.n, m.key, o.st) in (select n, key, st from biz) or (m.key, o.zip, o.st) in (select key, zip, st from fst)""")
+say('office points that matter', one('select count(*) from off1'))
 c.execute("""create or replace table off as select n, key, dir, any_value(f1) f1, coalesce(zip,'') zip, st, mode(city) city, mode(disp) disp, median(lon) lon, median(lat) lat, count(*) k, max(lat)-min(lat) sy, max(lon)-min(lon) sx
-  from off0 join names using(raw) group by n, key, dir, coalesce(zip,''), st""")
+  from off1 group by n, key, dir, coalesce(zip,''), st""")
 say('office addresses', one('select count(*) from off'))
 # the shown point is a real one: the office's own point nearest to the middle of all its points (suites, docks)
 c.execute("""create or replace table best as select o.n, o.key, o.dir, coalesce(o0.zip,'') zip, o.st, arg_min(o0.lon, abs(o0.lon-o.lon)+abs(o0.lat-o.lat)) lon, arg_min(o0.lat, abs(o0.lon-o.lon)+abs(o0.lat-o.lat)) lat
-  from off o join (select n, key, dir, zip, st, lon, lat from off0 join names using(raw)) o0 on o.n=o0.n and o.key=o0.key and o.dir=o0.dir and o.st=o0.st and o.zip=coalesce(o0.zip,'') where o.k > 1 group by 1,2,3,4,5""")
+  from off o join off1 o0 on o.n=o0.n and o.key=o0.key and o.dir=o0.dir and o.st=o0.st and o.zip=coalesce(o0.zip,'') where o.k > 1 group by 1,2,3,4,5""")
 c.execute("update off set lon=best.lon, lat=best.lat from best where off.n=best.n and off.key=best.key and off.dir=best.dir and off.zip=best.zip and off.st=best.st")
 say('points settled')
 
@@ -63,21 +68,28 @@ say('points settled')
 c.execute("""create or replace table hit as select b.n, b.key, b.dir, b.zip, b.st, arg_min(o.rowid, case when o.zip=b.zip then 0 else 1 end + case when o.dir=b.dir then 0 else 0.5 end + least(abs(o.lat-b.lat)+abs(o.lon-b.lon), 0.4)) oid
   from biz b join off o on o.n=b.n and o.key=b.key and o.st=b.st and (o.dir=b.dir or o.dir='' or b.dir='') and (o.zip=b.zip or (abs(o.lat-b.lat)<0.02 and abs(o.lon-b.lon)<0.025)) group by b.n, b.key, b.dir, b.zip, b.st""")
 say('listings with an office point', one('select count(*) from hit'))
-# 2. every office address of a street with freight on it
-c.execute("create or replace table fst as select key, zip, st, count(*) k from biz where freight group by key, zip, st")
-c.execute("""create or replace table street as select o.rowid oid from off o semi join fst f on f.key=o.key and f.zip=o.zip and f.st=o.st""")
-say('office addresses on freight streets', one('select count(*) from street'))
+# 2. every office address of a business street: one in 20 is freight, or one in 3 is a business. The new warehouse without
+#    a listing stands there; "Main St" with its thousand homes is left to the live services
+c.execute("""create or replace table street as with s as (select o.key, o.zip, o.st, any_value(f.k)/count(*) freight, count(h.oid)/count(*) business
+    from off o join fst f on f.key=o.key and f.zip=o.zip and f.st=o.st left join (select distinct oid from hit) h on h.oid=o.rowid group by all)
+  select o.rowid oid from off o join s using (key, zip, st) where s.freight >= 0.05 or s.business >= 0.3""")
+say('office addresses on business streets', one('select count(*) from street'))
 c.execute("""create or replace table rows as
-  select o.n, o.disp, o.dir, o.key, o.f1, case when o.zip='' then b.zip else o.zip end zip, o.st, coalesce(o.city, b.city) city, o.lon, o.lat, true official, b.freight, b.conf, b.wide, abs(o.lat-b.lat)*111320 dy, abs(o.lon-b.lon)*111320*cos(radians(o.lat)) dx
+  select o.n, case when starts_with(lower(b.disp), lower(o.disp) || ' ') then b.disp else o.disp end disp, o.dir, o.key, o.f1, case when o.zip='' then b.zip else o.zip end zip, o.st, coalesce(b.city, o.city) city, o.lon, o.lat, true official, b.freight, b.conf, b.wide, abs(o.lat-b.lat)*111320 dy, abs(o.lon-b.lon)*111320*cos(radians(o.lat)) dx
     from hit h join off o on o.rowid=h.oid join biz b on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st
   union all select o.n, o.disp, o.dir, o.key, o.f1, o.zip, o.st, o.city, o.lon, o.lat, true, true, null, null, null, null from off o join street s on s.oid=o.rowid where o.zip<>''
   union all select b.n, b.disp, b.dir, b.key, b.f1, b.zip, b.st, b.city, b.lon, b.lat, false, b.freight, b.conf, b.wide, null, null from biz b anti join hit h on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st""")
 say('rows', c.execute('select official, freight, count(*) from rows group by 1,2 order by 1,2').fetchall())
 
+# a listing far from everything else in its ZIP is misplaced
+c.execute("create or replace table mid as select zip, median(lat) la, median(lon) lo from rows group by zip")
+c.execute("delete from rows using mid where rows.zip=mid.zip and not official and (abs(lat-la)>0.35 or abs(lon-lo)>0.45)")
 # what goes to the site: everything a freight business may stand at, and any business seen well enough
 c.execute(f"""copy (select n, disp, f1, zip, st, coalesce(city,''), round(lon,5), round(lat,5), official::int from rows
-  where length(zip)=5 and (official or ((freight or conf >= 0.5) and coalesce(wide, 0) < 0.008))
+  where length(zip)=5 and (official or ((freight or conf >= 0.6) and coalesce(wide, 0) < 0.008))
   qualify row_number() over (partition by n, key, dir, zip order by official desc, freight desc, conf desc nulls last) = 1) to '{W}/rows.tsv' (format csv, header false, delimiter '\t', quote '', escape '')""")
 c.execute(f"""copy (select replace(name, '\t', ' '), upper(right(st, 2)), round(lat,4), round(lon,4), coalesce(pop, 0), coalesce(class, '') from '{W}/towns.parquet'
   where name is not null and upper(right(st, 2)) in {STATES} order by coalesce(pop, 0) desc, name) to '{W}/towns.tsv' (format csv, header false, delimiter '\t', quote '', escape '')""")
+# how mail names the town of a ZIP: by the listings (offices often write a district or a county)
+c.execute(f"""copy (select zip, st, city, count(*) k from biz0 where length(zip)=5 and city is not null and city not like '%\t%' group by all having count(*) > 0) to '{W}/zipcity.tsv' (format csv, header false, delimiter '\t', quote '', escape '')""")
 say('written')

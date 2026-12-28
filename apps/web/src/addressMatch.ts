@@ -10,20 +10,27 @@ const DIRS: Record<string, string> = {
 };
 
 const SUFFIX: Record<string, string> = {
-  st: 'st', str: 'st', street: 'st', ave: 'ave', av: 'ave', avenue: 'ave', blvd: 'blvd', boulevard: 'blvd',
+  st: 'st', str: 'st', street: 'st', ave: 'ave', av: 'ave', avenue: 'ave', blvd: 'blvd', boulevard: 'blvd', bl: 'blvd', blv: 'blvd',
   rd: 'rd', road: 'rd', dr: 'dr', drive: 'dr', ln: 'ln', lane: 'ln', ct: 'ct', court: 'ct', pl: 'pl', place: 'pl',
-  pkwy: 'pkwy', parkway: 'pkwy', hwy: 'hwy', highway: 'hwy', fwy: 'fwy', freeway: 'fwy', expy: 'expy', expressway: 'expy',
-  cir: 'cir', circle: 'cir', ter: 'ter', terrace: 'ter', trl: 'trl', trail: 'trl', way: 'way', sq: 'sq', square: 'sq',
+  pkwy: 'pkwy', parkway: 'pkwy', pky: 'pkwy', pkw: 'pkwy', hwy: 'hwy', highway: 'hwy', fwy: 'fwy', freeway: 'fwy', expy: 'expy', expressway: 'expy',
+  cir: 'cir', circle: 'cir', ter: 'ter', terrace: 'ter', trl: 'trl', trail: 'trl', way: 'way', wy: 'way', sq: 'sq', square: 'sq',
   plz: 'plz', plaza: 'plz', loop: 'loop', pike: 'pike', rte: 'rte', route: 'rte', tpke: 'tpke', turnpike: 'tpke',
   aly: 'aly', alley: 'aly', cv: 'cv', cove: 'cv', xing: 'xing', crossing: 'xing', run: 'run', row: 'row', walk: 'walk', pass: 'pass',
   ext: 'ext', extn: 'ext', extension: 'ext', byp: 'byp', bypass: 'byp', bnd: 'bnd', bend: 'bnd', trce: 'trce', trace: 'trce',
   hts: 'hts', heights: 'hts', holw: 'holw', hollow: 'holw', rdg: 'rdg', ridge: 'rdg', crk: 'crk', creek: 'crk', pt: 'pt', point: 'pt',
 };
 
+/** Type words that are often a part of the name, and those that end it. */
+const LAND_WORDS = new Set(['rdg', 'crk', 'pt', 'cv', 'xing', 'bnd', 'trce', 'holw', 'hts', 'run', 'pass', 'loop', 'walk', 'row', 'plz', 'pike', 'trl', 'sq', 'pl', 'ct', 'ter']);
+const ROAD_WORDS = new Set(['st', 'ave', 'rd', 'dr', 'blvd', 'ln', 'pkwy', 'hwy', 'way', 'cir']);
+
 const ORDINAL: Record<string, string> = {
   first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th',
   ninth: '9th', tenth: '10th', eleventh: '11th', twelfth: '12th',
 };
+
+/** "FL-200", "PA 896", "TX 121": the state's own highway (not "CO 27", usually a county road). */
+const STATE_ROAD = /^(?:al|az|ar|ca|ct|de|fl|ga|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy) (?:state )?(?:(?:rd|road|hwy|highway|rte|route) )?(\d+[a-z]?)(?= |$)/;
 
 const WORDS: Record<string, string> = { saint: 'st', mount: 'mt', fort: 'ft', interstate: 'i', us: 'us', state: 'state', county: 'co' };
 
@@ -81,6 +88,7 @@ export function parseStreet(s: string): StreetParts {
   const joined = w.join(' ')
     .replace(/^u s (hwy|highway|route|rte) /, 'us ').replace(/^us (hwy|highway|route|rte) /, 'us ')
     .replace(/^(state (hwy|highway|rd|road|route|rte)|sh|state) (\d)/, 'sr $3')
+    .replace(STATE_ROAD, 'sr $1')
     .replace(/^(?:co|cr) (?:(?:rd|road|hwy|highway|rte|route) )?(\d)/, 'cr $1')
     .replace(/^farm to market( road| rd)? /, 'fm ').replace(/^(highway|hwy|route|rte) (\d)/, 'hwy $2');
   w = joined.split(' ');
@@ -135,7 +143,13 @@ export function parseUsAddress(raw: string): ParsedAddress {
   let end = -1;
   for (let i = 1; i < w.length; i++) {
     const x = w[i].toLowerCase().replace(/\./g, '');
-    if (SUFFIX[x]) { end = i; if (i + 1 < w.length && DIRS[w[i + 1].toLowerCase().replace(/\./g, '')]) end = i + 1; break; }
+    if (SUFFIX[x]) {
+      // "Laurel Ridge Ave", "Mill Creek Rd": a ridge or a creek is part of the name when the real type word follows
+      if (LAND_WORDS.has(SUFFIX[x]) && i + 1 < w.length && ROAD_WORDS.has(SUFFIX[w[i + 1].toLowerCase().replace(/\./g, '')])) i++;
+      end = i;
+      if (i + 1 < w.length && DIRS[w[i + 1].toLowerCase().replace(/\./g, '')]) end = i + 1;
+      break;
+    }
   }
   if (end >= 0) { out.street = w.slice(0, end + 1).join(' '); out.city = w.slice(end + 1).join(' ') || undefined; }
   else out.street = rest;

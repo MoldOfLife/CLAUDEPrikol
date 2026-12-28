@@ -246,7 +246,8 @@ export async function findSite(p: P, want: ParsedAddress, signal?: AbortSignal, 
   const hit = memGet<Site>(`b|${key}`) ?? storeGet<any>('buildings', key, DAY);
   if (hit) return { building: okBuilding(hit.building), entry: okAccess(hit.entry), under: okBuilding(hit.under) };
   return shared(`b|${key}`, async (sig) => {
-    const R = p.precision === 'range' || p.precision === 'near' || p.precision === 'street' ? 350 : 150;
+    // a point of a big warehouse is often at its gate or on its parking lot, 200-300 m from the middle of the roof
+    const R = p.precision === 'building' ? 150 : 350;
     let els: OsmEl[] = [], site: Site | null = null;
     try { // the map's own tiles: fast, always there
       for (const m of [AROUND_M, OWN_STREET_M]) { // a second look only when the street is not among the nearest ones
@@ -267,14 +268,24 @@ export async function findSite(p: P, want: ParsedAddress, signal?: AbortSignal, 
 }
 
 function siteFrom(els: OsmEl[], p: P, want: ParsedAddress, gate?: LL): Site {
-  const building = pickBuilding(els, want, p);
   const around = els.filter((e) => e.type === 'way' && e.tags?.building).map((e) => ({ e, ring: ringOf(e) })).find((x) => x.ring && insideRing(p, x.ring));
   const c = around ? centerOf(around.e) : null;
   const under: BuildingHit | null = around?.ring && c ? { ...c, precision: 'building', footprint: around.ring } : null;
+  // a point that stands in a building means this one, unless the building with the number is right there as well
+  const tagged = pickBuilding(els, want, p);
+  const building = tagged && under && p.precision === 'point' && meters(tagged, p) > 150 && !(tagged.footprint && insideRing(p, tagged.footprint)) ? null : tagged;
   // for a point of the address office the building it stands in is the property; for a number range it may be a neighbour's
   const target = building ?? (p.precision === 'point' ? under : null) ?? p;
-  return { building, entry: pickEntry(els, want.street!, target, gate), under };
+  // a point right at the street and away from its building was put there to mark the way in
+  const inside = !!building?.footprint && insideRing(p, building.footprint);
+  const mark = gate ?? (building && !inside && p.precision === 'point' && streetGap(els, want.street!, p) < AT_GATE_M ? p : undefined);
+  return { building, entry: pickEntry(els, want.street!, target, mark), under };
 }
+const AT_GATE_M = 50;
+/** How far a spot is from the address's own street. */
+const streetGap = (els: OsmEl[], street: string, p: LL) => Math.min(Infinity, ...els
+  .filter((e) => e.type === 'way' && e.tags?.highway && (e.geometry?.length ?? 0) > 1 && roadNames(e.tags).some((n) => sameStreet(street, n)))
+  .map((e) => footOn(e.geometry!, p).d));
 
 /**
  * The tiles tell a house number without its street. It is taken for the asked address only within `R` meters of the

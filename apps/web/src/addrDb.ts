@@ -26,14 +26,16 @@ export const fileOf = (bucket: number) => `${bucket.toString(16).padStart(3, '0'
 
 export interface Rec {
   number: string; street: string; zip: string; city: string; state: string; lat: number; lon: number;
+  /** every town name mail uses in this ZIP */
+  towns: string[];
   /** the point comes from the address office; otherwise from a business listing, which may stand a little off */
   official: boolean;
 }
 
 interface Zip { zip: string; state: string; lat: number; lon: number; cities: string[] }
 
-/** Coordinates are kept from the middle of the ZIP, in steps of 0.00001 degree (1 m). */
-export const STEP = 1e5;
+/** Coordinates are kept from the middle of the ZIP, in steps of 0.00002 degree (2 m). */
+export const STEP = 5e4;
 
 // ---- inside the files (gzip) ----
 
@@ -53,11 +55,16 @@ export type Row = [string, string, number, number, number, number, boolean];
 const zig = (v: number) => (v < 0 ? -v * 2 - 1 : v * 2);
 const zag = (v: number) => (v % 2 ? -(v + 1) / 2 : v / 2);
 
+/** By number, then ZIP, then street: the order inside a file. */
+export const sortRows = (rows: Row[]): Row[] => [...rows].sort((a, b) => a[0].length - b[0].length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[2] - b[2] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)));
+
 /**
- * A line of text (how many bytes follow it), the numbers and the streets, then the columns of numbers byte by byte:
- * ZIP (2 bytes), city and kind (1), north (3), east (3). Alike bytes stand together, so the file packs well.
+ * A line of text (how many rows, how many bytes of text follow), the numbers and the streets, then the columns of numbers
+ * byte by byte: ZIP (2 bytes, counted from the row before when that has the same house number), city and kind (1),
+ * north (3), east (3). Alike bytes stand together, so the file packs well.
  */
-export function packRows(rows: Row[]): Uint8Array {
+export function packRows(list: Row[]): Uint8Array {
+  const rows = sortRows(list), from = new Map(rows.map((r, i) => [r, i && rows[i - 1][0] === r[0] ? rows[i - 1][2] : 0]));
   const text = new TextEncoder().encode(`${rows.map((r) => r[0]).join(',')}\n${rows.map((r) => r[1]).join('|')}`);
   const n = rows.length, head = new TextEncoder().encode(`${n} ${text.length}\n`);
   const out = new Uint8Array(head.length + text.length + n * 9);
@@ -67,7 +74,7 @@ export function packRows(rows: Row[]): Uint8Array {
     rows.forEach((r, i) => { const v = of(r); if (!(v >= 0 && v < 256 ** bytes)) throw new Error(`does not fit: ${r.join(' ')}`); for (let k = 0; k < bytes; k++) out[at + k * n + i] = Math.floor(v / 256 ** k) & 255; });
     at += bytes * n;
   };
-  col(2, (r) => r[2]); col(1, (r) => r[3] * 2 + (r[6] ? 0 : 1)); col(3, (r) => zig(r[4])); col(3, (r) => zig(r[5]));
+  col(2, (r) => r[2] - from.get(r)!); col(1, (r) => r[3] * 2 + (r[6] ? 0 : 1)); col(3, (r) => zig(r[4])); col(3, (r) => zig(r[5]));
   return out;
 }
 export function readRows(b: Uint8Array, zips: Zip[]): Rec[] {
@@ -80,10 +87,12 @@ export function readRows(b: Uint8Array, zips: Zip[]): Rec[] {
   if (n && (num.length !== n || st.length !== n)) throw new Error('rows');
   const p = nl + 1 + size;
   const v3 = (o: number, i: number) => zag(b[o + i] + b[o + n + i] * 256 + b[o + 2 * n + i] * 65536);
+  let z = 0;
   return Array.from({ length: n }, (_, i) => {
-    const zip = zips[b[p + i] + b[p + n + i] * 256], k = b[p + 2 * n + i];
+    z = b[p + i] + b[p + n + i] * 256 + (i && num[i] === num[i - 1] ? z : 0);
+    const zip = zips[z], k = b[p + 2 * n + i];
     if (!zip) throw new Error('rows');
-    return { number: num[i], street: st[i], zip: zip.zip, city: zip.cities[k >> 1] ?? zip.cities[0], state: zip.state, lat: zip.lat + v3(p + 3 * n, i) / STEP, lon: zip.lon + v3(p + 6 * n, i) / STEP, official: !(k & 1) };
+    return { number: num[i], street: st[i], zip: zip.zip, city: zip.cities[k >> 1] ?? zip.cities[0], state: zip.state, towns: zip.cities, lat: zip.lat + v3(p + 3 * n, i) / STEP, lon: zip.lon + v3(p + 6 * n, i) / STEP, official: !(k & 1) };
   });
 }
 
@@ -143,7 +152,7 @@ export const townKey = (s: string) => low(s.normalize('NFKD').replace(/[\u0300-\
 
 export interface DbAnswer {
   list: P[];
-  /** the address asked for, whole (number, street and town or ZIP), once, by the address office: no other service is needed */
+  /** the address asked for, word for word (number, street and town or ZIP), once, by the address office: no other service is needed */
   sure: boolean;
 }
 
@@ -165,27 +174,32 @@ export async function searchDb(q: string, max = 7): Promise<DbAnswer> {
   const whole = all.filter((r) => sameStreet(want.street!, r.street));
   const there = whole.filter((r) => inPlace(r, want));
   if (there.length) {
-    const list = there.map(place);
+    const list = there.map((r) => place(r, want.city));
     const located = !!want.zip || (!!want.city && !!want.state);
-    const one = there.every((r) => r.zip === there[0].zip || r.city === there[0].city);
-    return { list: list.slice(0, max), sure: located && one && there[0].official && there.length === 1 };
+    // the database does not hold every house: "Main St" without N or S, or without its St, may still be another street
+    const b = parseStreet(there[0].street), said = (asked.dir ?? '') === (b.dir ?? '') && (asked.type ?? '') === (b.type ?? '');
+    return { list: list.slice(0, max), sure: located && said && there.length === 1 && there[0].official };
   }
   const line = q.includes(',') ? '' : low(q).replace(/^\S+\s*/, '');
   if ((want.zip || (want.city && want.state)) && (whole.length || !line)) {
     // the street is there with this number, only the town or the ZIP is another one: shown, the difference is marked
     const state = whole.filter((r) => !want.state || r.state === want.state);
-    return { list: state.slice(0, max).map(place), sure: false };
+    return { list: state.slice(0, max).map((r) => place(r, want.city)), sure: false };
   }
   // still typing: "24208 san mich", "24208 san michele rd, mor"
   const typed = typedStreet(q, want);
-  const list = all.filter((r) => (starts(r, typed.street) && (!typed.rest || startsPlace(r, typed.rest))) || (line && inOneLine(r, line)));
-  return { list: list.slice(0, max).map(place), sure: false };
+  const fits = (any: boolean) => all.filter((r) => (starts(r, typed.street) && (!typed.rest || startsPlace(r, typed.rest, any))) || (line && inOneLine(r, line, any)));
+  const own = fits(false), list = own.length ? own : fits(true); // first by the town of the address itself, then by other names mail uses there
+  return { list: list.slice(0, max).map((r) => ({ ...place(r, typed.rest), begun: true })), sure: false };
 }
+
+/** The asked town, when mail uses that name in the ZIP of this address. */
+const asWritten = (r: Rec, city: string): string | undefined => { const k = townKey(city); return townKey(r.city) === k ? r.city : r.towns.find((t) => townKey(t) === k); };
 
 function inPlace(r: Rec, want: ParsedAddress): boolean {
   if (want.state && r.state !== want.state) return false;
   if (want.zip) return r.zip === want.zip;
-  if (want.city) { const a = townKey(want.city), b = townKey(r.city); return a === b; }
+  if (want.city) return !!asWritten(r, want.city);
   return !!want.state;
 }
 
@@ -206,25 +220,28 @@ function starts(r: Rec, typed: string): boolean {
   return !!a.core && rest;
 }
 /** "san michele moreno valley ca": no commas and no Rd, so only the database can tell where the street ends. */
-function inOneLine(r: Rec, line: string): boolean {
+function inOneLine(r: Rec, line: string, any: boolean): boolean {
   const b = parseStreet(r.street), words = line.split(' ');
   for (let i = 1; i < words.length; i++) {
     const a = parseStreet(words.slice(0, i).join(' '));
-    if (a.core === b.core && (!a.dir || !b.dir || a.dir === b.dir) && (!a.type || !b.type || a.type === b.type) && startsPlace(r, words.slice(i).join(' '))) return true;
+    if (a.core === b.core && (!a.dir || !b.dir || a.dir === b.dir) && (!a.type || !b.type || a.type === b.type) && startsPlace(r, words.slice(i).join(' '), any)) return true;
   }
   return false;
 }
-function startsPlace(r: Rec, rest: string): boolean {
-  const town = townKey(r.city), line = `${town} ${r.state.toLowerCase()} ${r.zip}`;
-  return line.startsWith(townKey(rest)) || r.zip.startsWith(rest) || STATE_CODES[r.state]?.toLowerCase().startsWith(rest);
+function startsPlace(r: Rec, rest: string, any: boolean): boolean {
+  const k = townKey(rest);
+  return (any ? r.towns : [r.city]).some((t) => `${townKey(t)} ${r.state.toLowerCase()} ${r.zip}`.startsWith(k)) || r.zip.startsWith(rest) || STATE_CODES[r.state]?.toLowerCase().startsWith(rest);
 }
 
-const place = (r: Rec): P => ({
-  label: `${r.number} ${r.street}`, sub: `${r.city}, ${r.state} ${r.zip}`,
-  lat: r.lat, lon: r.lon, exact: false, precision: r.official ? 'point' : 'near', src: [r.official ? 'official' : 'listing'],
-  number: r.number, street: r.street,
-  cand: { number: r.number, street: r.street, city: r.city, state: r.state, zip: r.zip },
-});
+const place = (r: Rec, asked?: string): P => {
+  const city = (asked && asWritten(r, asked)) || r.city;
+  return {
+    label: `${r.number} ${r.street}`, sub: `${city}, ${r.state} ${r.zip}`,
+    lat: r.lat, lon: r.lon, exact: false, precision: r.official ? 'point' : 'near', src: [r.official ? 'official' : 'listing'],
+    number: r.number, street: r.street,
+    cand: { number: r.number, street: r.street, city, state: r.state, zip: r.zip },
+  };
+};
 
 export interface TownAnswer {
   /** the towns with exactly this name, and big ones beginning so */

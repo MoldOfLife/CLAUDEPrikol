@@ -101,6 +101,20 @@ describe('the map tiles instead of the slow building servers', () => {
     const out = at(4600, 4096); expect(insideRing(out, ring)).toBe(false);
   });
 
+  it('an office point at the gate of a big site: its building, and the way in where the point stands', async () => {
+    // the building with the number is 280 m away from the point; no driveway is in the data
+    net((x, y) => (x === X && y === Y ? tile(roads, layer('building', [{ type: 3, props: {}, lines: [box(1500, 1950, 1900, 2250)] }, { type: 3, props: {}, lines: [box(2180, 2420, 2230, 2450)] }]), layer('housenumber', [{ type: 1, props: { housenumber: '24208' }, lines: [[[1700, 2100]]] }])) : null));
+    const want = parseUsAddress('24208 San Michele Rd');
+    const s = (await findSite({ label: '', sub: '', ...at(1980, 2560), precision: 'point' }, want))!;
+    expect(s.building?.precision).toBe('building');
+    expect(s.building!.lon).toBeCloseTo(at(1700, 2100).lon, 5);
+    expect(s.entry!.lon).toBeCloseTo(at(1980, 2600).lon, 5);
+    // a point that stands in another building means that one
+    const t = (await findSite({ label: '', sub: '', ...at(2200, 2435), precision: 'point' }, want))!;
+    expect(t.building).toBeNull();
+    expect(t.under!.lon).toBeCloseTo(at(2205, 2435).lon, 5);
+  });
+
   it('a highway goes by its number', async () => {
     net((x, y) => (x === X && y === Y ? tile(roads) : null));
     const s = (await findSite({ label: '', sub: '', ...at(300, 2000), precision: 'point' }, parseUsAddress('500 US Hwy 95')))!;

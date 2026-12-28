@@ -1,7 +1,9 @@
-import { gzipSync } from 'node:zlib';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseStreet } from '../src/addressMatch';
-import { bucketOf, clearDb, fileOf, packRows, packTowns, packZips, readRows, readTowns, readZips, searchDb, searchTowns, STEP, type Row } from '../src/addrDb';
+import { BUCKETS, bucketOf, clearDb, fileOf, packRows, packTowns, packZips, readRows, readTowns, readZips, searchDb, searchTowns, STEP, type Row } from '../src/addrDb';
 import { DB_VERSION } from '../src/addrDbVersion';
 import { resetNominatimQueue, searchLive, type Place } from '../src/geo';
 import { clearCaches } from '../src/routeCache';
@@ -62,10 +64,11 @@ describe('the address database', () => {
   it('what is packed is read back to the meter', () => {
     const z = readZips(packZips(ZIPS));
     expect(z).toEqual(ZIPS);
-    const r = readRows(packRows([['24208', 'San Michele Rd', 0, 1, -793, -817, true], ['5', 'A St', 1, 0, 1, 2, false]]), z);
-    expect(r[0]).toMatchObject({ number: '24208', street: 'San Michele Rd', zip: '92551', city: 'Perris', state: 'CA', official: true });
-    expect(r[0].lat).toBeCloseTo(33.87207, 6);
-    expect(r[1]).toMatchObject({ official: false, state: 'GA' });
+    const r = readRows(packRows([['24208', 'San Michele Rd', 0, 1, -396, -409, true], ['24208', 'B St', 2, 0, 0, 0, true], ['24208', 'C St', 2, 0, 0, 0, true], ['5', 'A St', 1, 0, 1, 2, false]]), z);
+    expect(r.map((x) => [x.number, x.street, x.zip])).toEqual([['5', 'A St', '30301'], ['24208', 'San Michele Rd', '92551'], ['24208', 'B St', '30302'], ['24208', 'C St', '30302']]);
+    expect(r[1]).toMatchObject({ number: '24208', street: 'San Michele Rd', zip: '92551', city: 'Perris', state: 'CA', official: true });
+    expect(r[1].lat).toBeCloseTo(33.87208, 6);
+    expect(r[0]).toMatchObject({ official: false, state: 'GA' });
     const b = packRows([['5', 'A St', 1, 0, 1, 2, false]]);
     for (const bad of [b.slice(0, -1), new TextEncoder().encode('<!doctype html>\n<p>sign in</p>'), new Uint8Array()]) expect(() => readRows(bad, z)).toThrow();
     expect(() => packRows([['5', 'A St', 70_000, 0, 1, 2, false]])).toThrow();
@@ -99,6 +102,14 @@ describe('the address database', () => {
     const two = await searchDb('100 N Main St, Atlanta, GA');
     expect(two.list).toHaveLength(2);
     expect(two.sure).toBe(false);
+    // mail uses two names in this ZIP: both are right, the one that was typed is shown
+    expect(texts((await searchDb('24208 San Michele Rd, Perris, CA 92551')).list)).toEqual(['24208 San Michele Rd, Perris, CA 92551']);
+    expect(texts((await searchDb('24208 San Michele Rd, Perris, CA')).list)).toEqual(['24208 San Michele Rd, Perris, CA 92551']);
+    for (const q of ['100 Main St, Atlanta, GA 30301', '100 N Main, Atlanta, GA 30301']) { // N or S? St or Ave? the live services are asked as well
+      const a = await searchDb(q);
+      expect([a.list.length, a.sure]).toEqual([1, false]);
+    }
+    expect((await searchDb('100 N Main St, Atlanta, GA 30301')).sure).toBe(true);
     expect((await searchDb('77 Mill Way, Moreno Valley, CA 92551')).sure).toBe(false); // a listing's point: the live services are asked too
     expect((await searchDb('Moreno Valley, CA')).list).toEqual([]);
   });
@@ -108,9 +119,17 @@ describe('the address database', () => {
     await searchLive('24208 San Michele Rd, Moreno Valley, CA 92551', undefined, (l, d) => seen.push([l, d]), 140);
     expect(seen).toHaveLength(1);
     expect(seen[0][1]).toBe(true);
-    expect(seen[0][0][0]).toMatchObject({ exact: true, lat: 33.87207, issues: [] });
+    expect(seen[0][0][0]).toMatchObject({ exact: true, issues: [] });
+    expect(seen[0][0][0].lat).toBeCloseTo(33.87207, 4);
     expect(calls.every((u) => u.startsWith('/adb/'))).toBe(true);
   });
+
+  it('an address still being typed is offered without a warning, before answers that differ', async () => {
+    net((u) => (u.includes('photon') ? new Response(JSON.stringify({ features: [{ geometry: { coordinates: [-90, 40] }, properties: { housenumber: '24208', street: 'Sanders Road', city: 'Peoria', state: 'Illinois', countrycode: 'US' } }, { geometry: { coordinates: [-117.2382, 33.8721] }, properties: { housenumber: '24208', street: 'San Michele Road', city: 'Moreno Valley', state: 'California', postcode: '92551', countrycode: 'US' } }] })) : new Response('[]')));
+    let list: Place[] = [];
+    await searchLive('24208 san mi', undefined, (l) => { list = l; });
+    expect(list.map((p) => [p.label, !!p.begun, !!p.issues?.length, !!p.exact])).toEqual([['24208 San Michele Rd', true, false, false], ['24208 Sanders Road', false, true, false]]);
+  }, 10_000);
 
   it('a wrong ZIP is said, never hidden, and the live services are asked', async () => {
     let list: Place[] = [];
@@ -162,6 +181,25 @@ describe('the address database', () => {
     const q = '24208 San Michele Road, Moreno';
     for (let i = 7; i <= q.length; i++) { const ac = new AbortController(); void searchLive(q.slice(0, i), ac.signal, () => {}, 140); await new Promise((r) => setTimeout(r, 5)); ac.abort(); }
     expect(calls.filter((u) => !u.startsWith('/adb/'))).toEqual([]);
+  });
+
+  it('the files on the site fit this code: every one is there, and its addresses are found where the search looks', async () => {
+    const dir = fileURLToPath(new URL(`../public/adb/${DB_VERSION}/`, import.meta.url));
+    expect(readdirSync(dir)).toHaveLength(BUCKETS + 2);
+    const zips = readZips(gunzipSync(readFileSync(`${dir}zips.bin`)).toString());
+    expect(zips.length).toBeGreaterThan(30_000);
+    expect(readTowns(gunzipSync(readFileSync(`${dir}towns.bin`)).toString()).length).toBeGreaterThan(30_000);
+    vi.stubGlobal('fetch', async (u: any) => new Response(new Uint8Array(readFileSync(dir + String(u).split('/').pop()))));
+    for (const bucket of [7, 1234, 4000]) {
+      const rows = readRows(new Uint8Array(gunzipSync(readFileSync(dir + fileOf(bucket)))), zips);
+      expect(rows.length).toBeGreaterThan(500);
+      const lost = rows.filter((r) => bucketOf(r.number, parseStreet(r.street).core) !== bucket).map((r) => `${r.number} ${r.street}`);
+      expect(lost).toEqual([]); // after a change in addressMatch.ts the files have to be built again (scripts/address-db)
+      for (const r of rows.filter((_, i) => i % 150 === 0)) {
+        const a = await searchDb(`${r.number} ${r.street}, ${r.city}, ${r.state} ${r.zip}`);
+        expect([r, a.list.some((p) => p.cand!.zip === r.zip && p.number === r.number)]).toEqual([r, true]);
+      }
+    }
   });
 
   it('a cancelled search stays silent', async () => {

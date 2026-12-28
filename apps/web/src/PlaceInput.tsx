@@ -88,7 +88,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
       if (done && !list.length) setNote(navigator.onLine === false ? t.offlineBanner : t.noMatches);
       const asked = !!list.length && list.some((p) => p.number || p.issues);
       const addrQ = looksLikeAddress(q);
-      if (done && asked && addrQ) setNote(ambiguous(list) ? t.pickOne : !list[0].exact ? t.noExact : null);
+      if (done && asked && addrQ) setNote(ambiguous(list) ? t.pickOne : !list[0].exact && !list[0].begun ? t.noExact : null);
       // one verified exact address (or, for a city, the finished list's first answer) is enough
       const sure = list.length > 0 && (addrQ ? !!list[0].exact && !ambiguous(list) : done);
       onPreview?.(sure && !list[0].coords ? list[0] : null);
@@ -105,7 +105,10 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
   const refining = useRef<AbortController | null>(null);
   const current = useRef(value);
   current.current = value;
-  async function pick(p: Place) {
+  async function pick(chosen: Place) {
+    // finished by the user's own choice: now it is the address asked for
+    const { begun, ...rest } = chosen;
+    const p: Place = begun ? { ...rest, exact: true, issues: [] } : chosen;
     typed.current = false; fromDraft.current = false; setNeedPick(false);
     setOpen(false);
     refining.current?.abort();
