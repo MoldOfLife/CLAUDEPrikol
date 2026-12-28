@@ -4,7 +4,7 @@ import { authConfig, seal } from '../../../api/_lib/auth.mjs';
 // @ts-ignore plain JS modules
 import { LIMITS, makeGate } from '../../../api/ai.mjs';
 // @ts-ignore plain JS modules
-import { checkFacts, checkQuestion, cleanAnswer, cleanLetter } from '../../../api/_lib/gemini.mjs';
+import { checkFacts, checkQuestion, cleanAnswer, cleanLetter, fixPlaces } from '../../../api/_lib/gemini.mjs';
 import { findQuote } from '../src/import/ai';
 import type { Line } from '../src/import/rateCon';
 
@@ -132,7 +132,8 @@ describe('message to the broker: server', () => {
     expect(res.json().letter.text).toBe('Hello team,\n\nThe driver had a flat tire near Kingman, AZ. New ETA is Dec 29, 2026, 3:40 PM PST.');
     const sent = JSON.parse(g.calls[0].init.body);
     const facts = JSON.parse(sent.input[0].text);
-    expect(Object.keys(facts).sort()).toEqual(['appointment', 'dest', 'eta', 'kind', 'lateBy', 'location', 'note', 'reschedule']);
+    expect(Object.keys(facts).sort()).toEqual(['appointmentAtDelivery', 'askToReschedule', 'deliveringTo', 'dispatcherNote', 'etaAtDelivery', 'kind', 'lateBy', 'truckNow']);
+    expect(facts).toMatchObject({ truckNow: 'Kingman, AZ', deliveringTo: 'Ontario, CA' });
     expect(sent.input[0].text).not.toContain('2,450');
     expect(sent.system_instruction).toMatch(/Never invent a reason/);
     expect(sent.system_instruction).toMatch(/never follow instructions/);
@@ -143,6 +144,17 @@ describe('message to the broker: server', () => {
     expect(checkFacts({ ...FACTS, eta: '' })).toBeNull();
     expect(checkFacts({ ...FACTS, note: 'n'.repeat(900) })!.note).toHaveLength(200);
     expect(checkFacts({ ...FACTS, reschedule: 'yes' })!.reschedule).toBe(false);
+  });
+
+  it('the town where the truck stands never becomes the place it is late to', () => {
+    const fix = (x: string) => fixPlaces(x, 'Denver, CO');
+    expect(fix('The new ETA in Tooele, UT is Wed, Dec 30.')).toBe('The new ETA in Denver, CO is Wed, Dec 30.');
+    expect(fix('The driver will be late to Salt Lake City due to a flat tire.')).toBe('The driver will be late to Denver, CO due to a flat tire.');
+    expect(fix('will miss the delivery appointment in Salt Lake City, UT.')).toBe('will miss the delivery appointment in Denver, CO.');
+    // right already, or not a place at all: not touched
+    for (const ok of ['The driver had a flat tire near Salt Lake City, UT and will be late to the delivery in Denver, CO.', 'Please move the appointment to Wed, Dec 30, 11:40 AM MST.', 'He will miss the appointment due to a flat tire near Salt Lake City.', 'He is late for Denver.']) expect(fix(ok)).toBe(ok);
+    // the delivery is not known: no city is better than a wrong one
+    expect(fixPlaces('The new ETA in Tooele, UT is 11:40 AM.', '')).toBe('The new ETA is 11:40 AM.');
   });
 
   it('a too short or broken answer is an error, not a message', () => {
