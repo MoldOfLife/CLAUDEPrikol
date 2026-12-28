@@ -532,8 +532,20 @@ button.bkCopy.done,button.bkCopy.done:hover{background:var(--good);border-color:
 .chip-pin{display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--border2);color:var(--text);border-radius:99px;padding:2px 8px 2px 4px;font-size:12px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.6);cursor:pointer;white-space:nowrap}
 .chip-pin .ic{width:16px;height:16px}
 .chip-pin.bad{border-color:var(--bad);color:var(--badText)}
-.user-pin{width:16px;height:16px;min-height:16px;padding:0;border-radius:50%;background:#5F6368;border:2px solid #fff}
-.user-pin.example{opacity:.6}
+/* the team's own places: a tag whose tip stands on the exact spot */
+.ownBox:hover{z-index:5}
+.ownPin{--c:#FBBF24;--ink:#1A1300;position:relative;display:flex;align-items:center;gap:6px;min-height:0;height:30px;padding:0 10px 0 4px;border:2px solid #fff;border-radius:9px;background:var(--c);color:var(--ink);font-size:13px;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer}
+.ownPin:hover:not(:disabled),.ownPin:active{background:var(--c);border-color:#fff}
+.ownPin.trailer{--c:#6D28D9;--ink:#FFFFFF}
+.ownPin b{font-weight:800;letter-spacing:.01em}
+.ownIco{display:grid;place-items:center;width:20px;height:20px}
+.ownPin .ic{width:18px;height:18px;stroke-width:2.1}
+.ownPin.right{margin-left:8px}
+.ownPin.left{margin-right:8px;flex-direction:row-reverse;padding:0 4px 0 10px}
+.ownPin::after{content:"";position:absolute;top:50%;width:10px;height:10px;background:var(--c);border:2px solid #fff;border-width:0 0 2px 2px;transform:translateY(-50%) rotate(45deg)}
+.ownPin.right::after{left:-7px}
+.ownPin.left::after{right:-7px;border-width:2px 2px 0 0}
+.farView .ownBox,.farView .ownTip{display:none}
 .maplibregl-popup.map-tip .maplibregl-popup-content{background:var(--panel);color:var(--text);border:1px solid var(--border2);border-radius:var(--r1);padding:8px 10px;font-size:13px;line-height:1.4;box-shadow:0 8px 20px rgba(0,0,0,.55)}
 .maplibregl-popup.map-tip .maplibregl-popup-tip{border-top-color:var(--border2)!important;border-bottom-color:var(--border2)!important}
 .maplibregl-popup.map-tip{pointer-events:none}

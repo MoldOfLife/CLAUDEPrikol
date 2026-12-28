@@ -32,9 +32,13 @@ describe('satellite imagery', () => {
 });
 
 describe('marker config', () => {
-  it('the shipped marker is clearly an example', () => {
-    expect(MAP_MARKERS.every((m) => m.example)).toBe(true);
-    expect(MAP_MARKERS[0].title).toMatch(/EXAMPLE/);
+  it('the team places are on the map, each with its address, their names on different sides', () => {
+    expect(validMarkers(MAP_MARKERS).map((m) => m.title)).toEqual(['Yard', 'Boxwheel']);
+    for (const m of MAP_MARKERS) {
+      expect(m.note).toMatch(/Losee Rd, North Las Vegas, NV 89030$/);
+      expect(Math.abs(m.lat - 36.22) + Math.abs(m.lon + 115.125)).toBeLessThan(0.02);
+    }
+    expect(new Set(MAP_MARKERS.map((m) => m.side)).size).toBe(2);
   });
   it('drops broken or out-of-area markers', () => {
     const out = validMarkers([

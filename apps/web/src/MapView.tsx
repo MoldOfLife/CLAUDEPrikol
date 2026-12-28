@@ -16,7 +16,7 @@ import { html, trusted, type SafeHtml } from './safe';
 import { meters } from './precise';
 import { addSatellite, applyMapMode, LABELS_FROM, SCHEME_MAX_ZOOM, tweakStyle } from './mapStyle';
 import { hasWebGL, type MapLayer } from './satellite';
-import { MAP_MARKERS, validMarkers } from './mapMarkers';
+import { MAP_MARKERS, PLACES_FROM_ZOOM, validMarkers } from './mapMarkers';
 import { Icon, iconSvg } from './icons';
 import { bearing, reducedMotion, TRUCK_TOP_SVG, turnToward } from './truck';
 import { flash, setStart, setStopPlace, trip, useTrip } from './trip';
@@ -64,15 +64,18 @@ function boundsOf(pts: LL[]) {
 }
 
 /** Tooltip on hover (and tap): a small popup that follows a marker. */
-function hoverTip(map: MLMap, target: HTMLElement, at: () => [number, number], content: () => SafeHtml, offset: number) {
-  const p = new Popup({ closeButton: false, closeOnClick: true, className: 'map-tip', offset, maxWidth: '280px' });
+function hoverTip(map: MLMap, target: HTMLElement, at: () => [number, number], content: () => SafeHtml, offset: number, cls = '') {
+  const p = new Popup({ closeButton: false, closeOnClick: true, className: `map-tip ${cls}`.trim(), offset, maxWidth: '280px' });
   const show = () => p.setLngLat(at()).setHTML(content().value).addTo(map);
   const hide = () => p.remove();
   const click = (e: Event) => { e.stopPropagation(); if (p.isOpen()) hide(); else show(); };
-  target.addEventListener('mouseenter', show);
-  target.addEventListener('mouseleave', hide);
+  // a finger also "enters" just before its tap: only a mouse opens the tip that way, or the tap would close it at once
+  const enter = (e: PointerEvent) => { if (e.pointerType === 'mouse') show(); };
+  const leave = (e: PointerEvent) => { if (e.pointerType === 'mouse') hide(); };
+  target.addEventListener('pointerenter', enter);
+  target.addEventListener('pointerleave', leave);
   target.addEventListener('click', click);
-  return () => { hide(); target.removeEventListener('mouseenter', show); target.removeEventListener('mouseleave', hide); target.removeEventListener('click', click); };
+  return () => { hide(); target.removeEventListener('pointerenter', enter); target.removeEventListener('pointerleave', leave); target.removeEventListener('click', click); };
 }
 
 class MarkerGroup {
@@ -221,20 +224,17 @@ export function MapView() {
     const offlineT = window.setTimeout(() => { if (!styleOk.current) setMapFail(tRef.current.mapOffline); }, 20_000);
     map.once('style.load', () => { window.clearTimeout(fallbackT); window.clearTimeout(offlineT); setMapFail(null); });
 
-    // the owner's fixed markers (src/mapMarkers.ts): text goes in as text, never as HTML
-    for (const mk of validMarkers(MAP_MARKERS)) {
-      const pin = document.createElement('button');
-      pin.type = 'button';
-      pin.className = `user-pin${mk.example ? ' example' : ''}`;
-      pin.setAttribute('aria-label', mk.title);
+    // the team's own places (src/mapMarkers.ts): text goes in as text, never as HTML
+    const tipsOff = validMarkers(MAP_MARKERS).map((mk) => {
+      const pin = el(html`<button type="button" class="ownPin ${mk.icon} ${mk.side}" aria-label="${mk.note ? `${mk.title}: ${mk.note}` : mk.title}"><span class="ownIco">${trusted(iconSvg(mk.icon))}</span><b>${mk.title}</b></button>`);
       const box = document.createElement('div');
-      const b = document.createElement('b');
-      b.textContent = mk.title;
-      box.append(b);
-      if (mk.note) { const sp = document.createElement('span'); sp.textContent = mk.note; box.append(document.createElement('br'), sp); }
-      const pop = new Popup({ closeButton: false, offset: 14, className: 'map-tip', maxWidth: '260px' }).setDOMContent(box);
-      new Marker({ element: pin }).setLngLat([mk.lon, mk.lat]).setPopup(pop).addTo(map);
-    }
+      box.className = 'ownBox';
+      box.append(pin);
+      new Marker({ element: box, anchor: mk.side === 'left' ? 'right' : 'left' }).setLngLat([mk.lon, mk.lat]).addTo(map);
+      return hoverTip(map, box, () => [mk.lon, mk.lat], () => html`<b>${mk.title}</b>${mk.note ? html`<br>${mk.note}` : ''}`, 18, 'ownTip');
+    });
+    const near = () => { map.getContainer().classList.toggle('farView', map.getZoom() < PLACES_FROM_ZOOM); };
+    map.on('zoom', near); near();
 
     // alternative routes: highlight, pick on click (handlers live on the map; layers come and go with the style)
     let hovered: number | null = null;
@@ -296,6 +296,7 @@ export function MapView() {
       window.removeEventListener('resize', onResize);
       window.clearTimeout(fallbackT); window.clearTimeout(offlineT);
       Object.values(groups).forEach((g) => g.clear());
+      tipsOff.forEach((off) => off());
       map.remove(); mapRef.current = null;
       stopMarkers.current = []; lastFit.current = '';
     };
