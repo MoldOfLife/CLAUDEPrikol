@@ -13,7 +13,7 @@ import type { AlongStop } from './alongRoute';
 import type { WxAlert, WxPoint } from './weather';
 
 export interface LoadInfo { number?: string; brokerMiles?: number; broker?: string; phone?: string; email?: string; rate?: string }
-export interface MapPlan { segments: Segment[]; etaMs: number; miles: number; arrivals: Arrival[] }
+export interface MapPlan { segments: Segment[]; etaMs: number; miles: number; arrivals: Arrival[]; /** two drivers: no long rests */ team?: boolean }
 export type Load = 'idle' | 'loading' | 'ok' | 'fail';
 export type StopFilter = 'all' | 'ta' | 'pilot' | 'loves' | 'rest';
 

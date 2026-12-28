@@ -12,6 +12,8 @@ const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Impor
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
+import { CrewPicker } from './CrewPicker';
+import { computeTeamEta, numField, TEAM_DEFAULTS, type Crew } from './team';
 import { EldPaste, type EldGap, type EldHours, type EldInput, type EldKept } from './EldPaste';
 import { clampRest } from './restValue';
 import { cumulative, pointAtMiles, TRUCK_MPH } from './geo';
@@ -40,7 +42,9 @@ import { go, onPage } from './page';
 import { useTripEffects } from './tripEffects';
 import { signOut, takeAuthResult, useAccount } from './account';
 
-type FieldKey = 'miles' | 'drive' | 'shift' | 'cycle' | 'speed';
+// every / stopLen: the short stops of one driver; pretrip / tEvery / tLen: the same for a team
+type FieldKey = 'miles' | 'drive' | 'shift' | 'cycle' | 'speed' | 'every' | 'stopLen' | 'pretrip' | 'tEvery' | 'tLen';
+const TEAM_VALS = { pretrip: String(TEAM_DEFAULTS.pretripMin), tEvery: String(TEAM_DEFAULTS.everyDriveMin / 60), tLen: String(TEAM_DEFAULTS.stopMin) };
 type View = 'trip' | 'saved' | 'settings';
 type Snap = 'peek' | 'half' | 'full';
 
@@ -49,7 +53,7 @@ const ls = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
-interface Calc { r: EtaResult; resting: boolean; snap: { miles: number; drive: string; shift: string; cycle: string; mode: Mode } }
+interface Calc { r: EtaResult; resting: boolean; team: boolean; snap: { miles: number; drive: string; shift: string; cycle: string; mode: Mode } }
 
 export function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -98,11 +102,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }, []);
 
   // ---- inputs ----
-  const [vals, setVals] = useState<Record<FieldKey, string>>({ miles: '', drive: '', shift: '', cycle: '', speed: '' });
+  const [vals, setVals] = useState<Record<FieldKey, string>>({
+    miles: '', drive: '', shift: '', cycle: '', speed: '',
+    every: String(NORMAL_STOPS.everyDriveMin / 60), stopLen: String(NORMAL_STOPS.durationMin), ...TEAM_VALS,
+  });
   const set = (k: FieldKey, v: string) => setVals((p) => ({ ...p, [k]: v }));
   const [mode, setMode] = useState<Mode>('normal');
-  const [stopEvery, setStopEvery] = useState(String(NORMAL_STOPS.everyDriveMin / 60));
-  const [stopMin, setStopMin] = useState(String(NORMAL_STOPS.durationMin));
   const [rush, setRushRaw] = useState(() => ls.get('rush', '1') === '1');
   const setRush = (v: boolean) => { setRushRaw(v); ls.set('rush', v ? '1' : '0'); };
   const [status, setStatusRaw] = useState<DriverStatus>(() => {
@@ -110,6 +115,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return s === 'sleeper' || s === 'off' ? s : 'drive';
   });
   const setStatus = (s: DriverStatus) => { setStatusRaw(s); ls.set('status', s); };
+  // one driver, or two who take turns (see team.ts): then no hours are needed
+  const [crew, setCrewRaw] = useState<Crew>(() => (ls.get('crew', 'solo') === 'team' ? 'team' : 'solo'));
+  const setCrew = (c: Crew) => { setCrewRaw(c); ls.set('crew', c); };
+  const team = crew === 'team';
+  const teamNow = useRef(team); // for the paste listener, which is made once
+  teamNow.current = team;
   const [orderN, setOrderN] = useState(0); // grows with every order that ends
   const [restRaw, setRestMin] = useState(0);
   // what the slider shows is what is calculated: 20 h off duty is at most 10 h in the sleeper
@@ -124,7 +135,13 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const eldKept = useRef<EldKept | null>(null);
   const eldUndo = useRef<(() => void) | null>(null);
   const calcAfterEld = useRef(false);
+  const pickCrew = (c: Crew) => {
+    // a team needs no hours: a screenshot that is still being read is let go, or Calculate would wait for it
+    if (c === 'team' && eldBusy) { setEldIn(null); eldKept.current = null; setEldBusy(false); calcAfterEld.current = false; }
+    setCrew(c);
+  };
   const openEld = (x: { file?: File; text?: string }) => {
+    if (teamNow.current) { setCrew('solo'); say(t.teamFromEld); } // the hours of one driver were asked for
     setEldBusy(true); setEldIn((p) => ({ n: (p?.n ?? 0) + 1, ...x }));
     // the picture can be pasted from anywhere on the page: its step comes into view, with the fields it fills in
     window.setTimeout(() => {
@@ -177,15 +194,24 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const shift = vals.shift.trim() === '' ? undefined : parseHHMM(vals.shift);
     const cycle = vals.cycle.trim() === '' ? 70 * 60 : parseHHMM(vals.cycle);
     const speed = vals.speed.trim() === '' ? undefined : Number(vals.speed.replace(',', '.'));
+    const every = numField(vals.every, NORMAL_STOPS.everyDriveMin / 60, 0.5, 24), stopLen = numField(vals.stopLen, NORMAL_STOPS.durationMin, 0, 600);
+    const pretrip = numField(vals.pretrip, TEAM_DEFAULTS.pretripMin, 0, 240);
+    const tEvery = numField(vals.tEvery, TEAM_DEFAULTS.everyDriveMin / 60, 0.5, 24), tLen = numField(vals.tLen, TEAM_DEFAULTS.stopMin, 0, 600);
     const errs: Partial<Record<FieldKey, string>> = {};
     // while the route is still being built the miles are not missing, they are on their way
     if (!(miles >= 0 && miles <= 6000) && (manual || routeState !== 'loading')) errs.miles = t.errMiles;
-    if (status === 'drive' && (drive === null || drive > 11 * 60 || (eldGap.drive && vals.drive.trim() === ''))) errs.drive = t.errDrive;
-    if (status === 'drive' && (shift === null || (shift ?? 0) > 14 * 60)) errs.shift = t.errShift;
-    if (cycle === null || cycle > 70 * 60 || (eldGap.cycle && vals.cycle.trim() === '')) errs.cycle = t.errCycle;
+    if (!team && status === 'drive' && (drive === null || drive > 11 * 60 || (eldGap.drive && vals.drive.trim() === ''))) errs.drive = t.errDrive;
+    if (!team && status === 'drive' && (shift === null || (shift ?? 0) > 14 * 60)) errs.shift = t.errShift;
+    if (!team && (cycle === null || cycle > 70 * 60 || (eldGap.cycle && vals.cycle.trim() === ''))) errs.cycle = t.errCycle;
+    // only the stops that are on screen and counted can be wrong
+    if (!team && mode === 'normal' && every === null) errs.every = t.errEvery;
+    if (!team && mode === 'normal' && stopLen === null) errs.stopLen = t.errStopLen;
+    if (team && pretrip === null) errs.pretrip = t.errPretrip;
+    if (team && tEvery === null) errs.tEvery = t.errEvery;
+    if (team && tLen === null) errs.tLen = t.errStopLen;
     if (speed !== undefined && !(speed >= 20 && speed <= 80)) errs.speed = t.errSpeed;
-    return { miles, drive, shift, cycle, speed, errs };
-  }, [vals, rm, manual, status, t, routeState, eldGap]);
+    return { miles, drive, shift, cycle, speed, every, stopLen, pretrip, tEvery, tLen, errs };
+  }, [vals, rm, manual, status, team, mode, t, routeState, eldGap]);
 
   const [calcOn, setCalcOn] = useState(false);
   // steps 1 and 2 shrink to one line after a calculation; a tap opens them again
@@ -240,6 +266,14 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (hasErrs) return null;
     const ts = Date.now();
     const fromRoute = !manual && !!rm;
+    if (team) {
+      const r = computeTeamEta({
+        startMs: ts, milesRemaining: parsed.miles, speedMph: parsed.speed ?? SPEED_PROFILES[mode],
+        pretripMin: parsed.pretrip!, everyDriveMin: parsed.tEvery! * 60, stopMin: parsed.tLen!,
+        work: fromRoute ? work : [], traffic: rush && fromRoute ? zones : [],
+      });
+      return { r, resting: false, team, snap: { miles: parsed.miles, drive: '', shift: '', cycle: '', mode } };
+    }
     const r = computeEta({
       startMs: ts, milesRemaining: parsed.miles, mode, speedMph: parsed.speed,
       // Driving: Shift from the ELD screenshot; without it, it is taken as at least 3h longer than Drive (max 14h).
@@ -248,12 +282,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         ? { driveMin: parsed.drive!, shiftMin: parsed.shift ?? Math.min(14 * 60, parsed.drive! + 180), cycleMin: parsed.cycle! }
         : { driveMin: 0, shiftMin: 0, cycleMin: parsed.cycle! },
       restingMin: status === 'drive' ? undefined : restMin,
-      stops: { everyDriveMin: Number(stopEvery) * 60 || undefined, durationMin: Number(stopMin) || undefined },
+      stops: mode === 'normal' ? { everyDriveMin: parsed.every! * 60, durationMin: parsed.stopLen! } : undefined,
       work: fromRoute ? work : [],
       traffic: rush && fromRoute ? zones : [],
     });
     return {
-      r, resting: status !== 'drive',
+      r, resting: status !== 'drive', team,
       snap: {
         miles: parsed.miles,
         drive: status === 'drive' ? vals.drive.trim() || '0:00' : `${status === 'sleeper' ? 'SB' : 'OFF'} ${Math.floor(restMin / 60)}:${String(restMin % 60).padStart(2, '0')}`,
@@ -266,13 +300,13 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   function calculate() {
     if (eldBusy) { calcAfterEld.current = true; say(t.eldBusy); return; }
     // several drivers on the screenshot and none chosen: the fields still hold the hours from before
-    if (eldKept.current?.st.s === 'who') { say(t.eldWho); setFolded((f) => ({ ...f, hours: false })); return; }
+    if (!team && eldKept.current?.st.s === 'who') { say(t.eldWho); setFolded((f) => ({ ...f, hours: false })); return; }
     setNow(Date.now());
     setShowErrs(true);
     if (hasErrs) {
-      const first = (['miles', 'drive', 'shift', 'cycle', 'speed'] as FieldKey[]).find((k) => parsed.errs[k]);
-      if (first === 'miles' || first === 'speed') { setManualOpen(true); (document.querySelector('details.params') as HTMLDetailsElement | null)?.setAttribute('open', ''); }
-      if (first === 'drive' || first === 'shift' || first === 'cycle') setFolded((f) => ({ ...f, hours: false }));
+      const first = (['miles', 'drive', 'shift', 'cycle', 'pretrip', 'tEvery', 'tLen', 'speed', 'every', 'stopLen'] as FieldKey[]).find((k) => parsed.errs[k]);
+      if (first === 'miles' || first === 'speed' || first === 'every' || first === 'stopLen') { setManualOpen(true); (document.querySelector('details.params') as HTMLDetailsElement | null)?.setAttribute('open', ''); }
+      else setFolded((f) => ({ ...f, hours: false }));
       window.setTimeout(() => document.getElementById(`f-${first}`)?.focus(), 30);
       return;
     }
@@ -296,10 +330,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => {
     if (!calcOn || routeState === 'loading') return;
     setCalc(compute());
-  }, [calcOn, parsed, mode, stopEvery, stopMin, rush, status, restMin, work, zones, routeState]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [calcOn, parsed, mode, rush, status, team, restMin, work, zones, routeState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    trip.set({ plan: calc ? { segments: calc.r.segments, etaMs: calc.r.etaMs, miles: calc.snap.miles, arrivals: calc.r.arrivals } : null });
+    trip.set({ plan: calc ? { segments: calc.r.segments, etaMs: calc.r.etaMs, miles: calc.snap.miles, arrivals: calc.r.arrivals, team: calc.team } : null });
   }, [calc]);
 
   // ---- saved ETAs ----
@@ -341,6 +375,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       resumeAtMs: r.resumeAtMs, needsRest: r.needsRest, needsRestart: r.needsRestart,
       mode: sn.mode, speedMph: r.speedMph, miles: sn.miles,
       drive: sn.drive, shift: sn.shift, cycle: sn.cycle, totalMin: r.totalMin, drivingMin: r.drivingMin,
+      ...(calc.team ? { team: true } : {}),
     };
     const next = [entry, ...saved];
     setSaved(next); persistSaved(next);
@@ -456,7 +491,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const verdictBad = !!verdict?.bad;
   const verdictWords = verdict
     ? (verdict.lateMin !== null ? (verdict.lateMin > 0 ? t.lateBy(fmtDuration(verdict.lateMin, t)) : t.onTime)
-      : verdict.later.length ? t.needRest(`${verdict.restart ? 34 : 10} ${t.h}`) : verdict.finishing ? t.finishingRestShort : t.hoursEnough)
+      : verdict.later.length ? t.needRest(`${verdict.restart ? 34 : 10} ${t.h}`) : verdict.finishing ? t.finishingRestShort : calc?.team ? t.teamOk : t.hoursEnough)
     : '';
   function copyEta() {
     if (!calc) { say(t.needEta); return; }
@@ -469,9 +504,11 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const v = verdictOf(calc.r, calc.resting, null, checks);
     const rest = v.restart ? '34-hour restart' : '10-hour rest';
     const verdict = v.lateMin !== null ? (v.lateMin > 0 ? `Late by ${durEn(v.lateMin)} (the worst stop)` : 'On time for every appointment')
+      : calc.team ? 'A team of two drivers: no long rests on the way'
       : v.later.length ? `Not enough hours: a ${rest} is needed on the way` : v.finishing ? 'The driver finishes the rest first, then has enough hours' : 'Enough hours, no rest needed on the way';
     const cycle = vals.cycle.trim() || '70:00';
-    const hours = status === 'drive' ? `The driver is driving now; drive time left ${vals.drive.trim() || '0:00'}${vals.shift.trim() ? `, shift left ${vals.shift.trim()}` : ''}, cycle left ${cycle}`
+    const hours = calc.team ? 'A team of two drivers takes turns, so the truck makes no 10-hour rests and no 34-hour restarts. How many hours each driver has left is not known and was not checked'
+      : status === 'drive' ? `The driver is driving now; drive time left ${vals.drive.trim() || '0:00'}${vals.shift.trim() ? `, shift left ${vals.shift.trim()}` : ''}, cycle left ${cycle}`
       : `The driver is ${status === 'sleeper' ? 'in the sleeper berth' : 'off duty'}, resting for ${durEn(restMin)} so far; cycle left ${cycle}`;
     const st = trip.get();
     const notes = [
@@ -523,11 +560,12 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
    */
   function endOrder(): () => void {
     const prevDoc = loadDoc.get(), prevOrder = tripOrder.get();
-    const { miles, drive, shift, cycle } = vals, prevStatus = status, prevRest = restRaw, prevGap = eldGap, prevShift = shiftOn;
+    const { miles, drive, shift, cycle } = vals, prevStatus = status, prevRest = restRaw, prevGap = eldGap, prevShift = shiftOn, prevCrew = crew;
+    const { pretrip, tEvery, tLen } = vals;
     const undoRoute = clearRoute();
     loadDoc.set(null); tripOrder.set(null);
-    setVals((p) => ({ ...p, miles: '', drive: '', shift: '', cycle: '' }));
-    setStatus('drive'); setRestMin(0); setEldGap({}); setShiftOn(false);
+    setVals((p) => ({ ...p, miles: '', drive: '', shift: '', cycle: '', ...TEAM_VALS }));
+    setCrew('solo'); setStatus('drive'); setRestMin(0); setEldGap({}); setShiftOn(false);
     tripScroll.current = 0; if (bodyRef.current) bodyRef.current.scrollTop = 0;
     setImportIn(null); setBroker(false); setSaveSheet(false);
     setEldIn(null); eldKept.current = null; setEldBusy(false); calcAfterEld.current = false; eldUndo.current = null;
@@ -538,8 +576,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     window.setTimeout(() => { clearCaches(true); trip.set((x) => ({ focus: null, fit: x.fit + 1 })); }, 0);
     return () => {
       undoRoute(); loadDoc.set(prevDoc); tripOrder.set(prevOrder);
-      setVals((p) => ({ ...p, miles, drive, shift, cycle }));
-      setStatus(prevStatus); setRestMin(prevRest); setEldGap(prevGap); setShiftOn(prevShift);
+      setVals((p) => ({ ...p, miles, drive, shift, cycle, pretrip, tEvery, tLen }));
+      setCrew(prevCrew); setStatus(prevStatus); setRestMin(prevRest); setEldGap(prevGap); setShiftOn(prevShift);
     };
   }
   function newTrip() {
@@ -551,9 +589,11 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   // a route that is no longer complete opens its step again
   useEffect(() => { if (!routeReady && folded.route) setFolded((f) => ({ ...f, route: false })); }, [routeReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeStep = !routeReady ? 1 : !calc ? 2 : 3;
-  hoursOpen.current = view === 'trip' && routeReady && !folded.hours && !importIn;
+  hoursOpen.current = !team && view === 'trip' && routeReady && !folded.hours && !importIn; // a team has no ELD line
   const cycleShown = vals.cycle.trim() || (eldGap.cycle ? '—' : '70:00');
-  const hoursLine = status === 'drive'
+  const hoursLine = team
+    ? t.teamLine(String(parsed.pretrip ?? '—'), String(parsed.tLen ?? '—'), String(parsed.tEvery ?? '—'))
+    : status === 'drive'
     ? `${t.stDrive} · Drive ${vals.drive.trim() || (eldGap.drive ? '—' : '0:00')}${vals.shift.trim() ? ` · Shift ${vals.shift.trim()}` : ''} · Cycle ${cycleShown}`
     : `${status === 'sleeper' ? t.stSleeper : t.stOff} · ${fmtDuration(restMin, t)} · Cycle ${cycleShown}`;
   const routeSummary = useTrip(routeLine);
@@ -588,7 +628,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <div className="peek">
               {eta ? <b className="num">{splitZone(eta)[0]} <small>{splitZone(eta)[1]}</small></b> : <b className="muted">ETA —</b>}
               {milesShown && <span className="num">{milesShown} mi</span>}
-              {calc && <span className={`pill ${verdictBad ? 'bad' : 'good'}`}><Icon name={verdictBad ? 'bed' : 'check'} />{verdictWords}</span>}
+              {calc && <span className={`pill ${verdictBad ? 'bad' : 'good'}`}><Icon name={verdictBad ? 'bed' : calc.team && verdict?.lateMin === null ? 'team' : 'check'} />{verdictWords}</span>}
             </div>
           </div>
         )}
@@ -623,6 +663,17 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {showHours && (
                 <Step n={2} title={t.step2} summary={hoursLine} folded={folded.hours} active={activeStep === 2}
                   onOpen={() => setFolded((f) => ({ ...f, hours: false }))}>
+                  <CrewPicker value={crew} onChange={pickCrew} />
+                  {team ? (
+                    <>
+                      <div className="row3 teamRow">
+                        {field('pretrip', t.teamPretrip, TEAM_VALS.pretrip, { hint: t.min, num: true })}
+                        {field('tEvery', t.teamEvery, TEAM_VALS.tEvery, { hint: ` ${t.h}`, num: true })}
+                        {field('tLen', t.teamLen, TEAM_VALS.tLen, { hint: t.min, num: true })}
+                      </div>
+                      <p className="eldHint">{t.teamHint}</p>
+                    </>
+                  ) : (<>
                   <EldPaste key={orderN} input={eldIn} kept={eldKept} gap={{ ...eldGap, drive: eldGap.drive && !vals.drive.trim(), cycle: eldGap.cycle && !vals.cycle.trim() }} now={hoursLine} statusNow={{ sleeper: t.stSleeper, off: t.stOff, drive: t.stDrive }[status]} onInput={openEld} onHours={fillHours}
                     onPick={(k, m) => (k === 'rest' ? pickRest(m) : set(k, formatHHMM(m)))} onUndo={() => { eldUndo.current?.(); eldUndo.current = null; }}
                     onSettled={eldSettled} onRateCon={(f) => setImportIn((p) => ({ n: (p?.n ?? 0) + 1, files: [f], notEld: true }))} />
@@ -640,6 +691,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                       {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleExplain })}
                     </>
                   )}
+                  </>)}
                 </Step>
               )}
 
@@ -664,12 +716,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                     <span className="swText"><b>{t.rushToggle}</b><small>{t.rushHint}</small></span>
                     <span className="sw" aria-hidden="true"><i /></span>
                   </button>
-                  {mode === 'normal' && (
+                  {mode === 'normal' && !team && (
                     <div className="row2">
-                      <label className="field"><span className="lbl">{t.stopEvery}<em>{t.stopEveryHint}</em></span>
-                        <input inputMode="decimal" value={stopEvery} onChange={(e) => setStopEvery(e.target.value)} /></label>
-                      <label className="field"><span className="lbl">{t.stopLen}<em>{t.min}</em></span>
-                        <input inputMode="numeric" value={stopMin} onChange={(e) => setStopMin(e.target.value)} /></label>
+                      {field('every', t.stopEvery, String(NORMAL_STOPS.everyDriveMin / 60), { hint: t.stopEveryHint, num: true })}
+                      {field('stopLen', t.stopLen, String(NORMAL_STOPS.durationMin), { hint: t.min, num: true })}
                     </div>
                   )}
                   {field('miles', t.milesLeft, rm ? String(Math.round(rm.miles)) : '0', { hint: rm ? ` · ${t.milesFromRoute}: ${Math.round(rm.miles)}` : ' mi', num: true })}
@@ -682,7 +732,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {calc && !hasErrs && (
                 <section className={`step ${activeStep === 3 ? 'active' : ''}`} aria-label={t.step3}>
                   <div className="stepHead"><span className="stepNum">3</span><h2>{t.step3}</h2></div>
-                  <ResultView r={calc.r} tzIana={tz.iana} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} checks={checks} />
+                  <ResultView r={calc.r} tzIana={tz.iana} team={calc.team} resting={calc.resting} updating={updating} onBroker={() => setBroker(true)} onCopy={copyEta} checks={checks} />
                   <Suspense fallback={null}><LoadAsk key={orderN} getFacts={loadFacts} onCopied={() => say(t.copied)} /></Suspense>
                 </section>
               )}
@@ -901,6 +951,7 @@ function SavedView(p: { saved: SavedEta[]; tz: string; onBack: () => void; onDel
                   <div className="e1 num">{splitZone(formatInTz(s.etaMs, p.tz, locale))[0]} <small>{splitZone(formatInTz(s.etaMs, p.tz, locale))[1]}</small></div>
                   <div className="muted small">{t.savedAt(formatInTz(s.savedAtMs, p.tz, locale))}</div>
                   <div className="chips static">
+                    {s.team && <span><Icon name="team" />Team</span>}
                     <span className="num">{Math.round(s.miles)} mi</span>
                     <span>{t.modeName[s.mode]} · {s.speedMph} mph</span>
                     <span className="num">{t.onRoad(formatHHMM(s.drivingMin))}</span>

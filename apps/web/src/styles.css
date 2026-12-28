@@ -285,6 +285,8 @@ select{appearance:none;-webkit-appearance:none;padding-right:28px;background-ima
 .orLine{display:flex;align-items:center;gap:10px;color:var(--text3);font-size:12px;margin:2px 0}
 .orLine::before,.orLine::after{content:"";flex:1;height:1px;background:var(--border)}
 .row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.crewPick button{display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.teamRow{align-items:start}
 .dialog.eldBig{max-width:min(1100px,94vw)}
 .eldBigPic{overflow:auto;border-radius:var(--r1)}
 .eldBigPic img{display:block;max-width:none;margin:0 auto}
