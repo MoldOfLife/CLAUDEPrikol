@@ -128,7 +128,7 @@ export function parseUsAddress(raw: string): ParsedAddress {
     return out;
   }
   // "I-15", "US 95", "W Hwy 30" style streets end after their number
-  const hw = /^((?:[nsew]{1,2}\.?\s+)?(?:interstate|i|u\.?s\.?(?:\s+(?:hwy|highway|route))?|sr|sh|state\s+(?:hwy|highway|road|route)|hwy|highway|route|rte|fm|rr|farm\s+to\s+market(?:\s+road)?|ranch\s+road|cr|county\s+(?:road|rd|highway|hwy))[\s-]*\d+[a-z]?(?:\s+(?:frontage|service|access)(?:\s+(?:rd|road|dr|drive))?)?)(?=[\s,]|$)/i.exec(rest);
+  const hw = /^((?:[nsew]{1,2}\.?\s+)?(?:interstate|i|u\.?s\.?(?:\s+(?:hwy|highway|route))?|sr|sh|state\s+(?:hwy|highway|road|route)|hwy|highway|route|rte|fm|rr|farm\s+to\s+market(?:\s+road)?|ranch\s+road|cr|co(?:unty)?\.?\s+(?:road|rd|highway|hwy))[\s-]*\d+[a-z]?(?:\s+(?:frontage|service|access)(?:\s+(?:rd|road|dr|drive))?)?)(?=[\s,]|$)/i.exec(rest);
   if (hw) { out.street = hw[1]; out.city = rest.slice(hw[1].length).trim() || undefined; return out; }
   // no commas: the street ends at its type word (St, Ave, Hwy ...) or trailing direction
   const w = rest.split(' ');

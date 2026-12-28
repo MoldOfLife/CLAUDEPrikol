@@ -161,11 +161,36 @@ export async function askLocal(row, q, fetchImpl = fetch) {
   });
 }
 
+/** Once one service has given the address, how much longer the others may still add to it. */
+const PATIENCE_MS = 600;
+/** A service that did not answer is left alone for a while: waiting for it again and again would hold every search there. */
+const REST_MS = 10 * 60_000;
+/** @type {Map<string, number>} */
+const resting = new Map();
+
 /** Everything the official services know, at the same time; one that is down or slow does not hold the others. */
 export async function lookup(q, fetchImpl = fetch) {
-  const jobs = servicesAt(q.lat, q.lon).map((row) => askLocal(row, q, fetchImpl));
+  const now = Date.now();
+  const rows = servicesAt(q.lat, q.lon).filter((row) => !((resting.get(row[1]) ?? 0) > now));
+  const jobs = rows.map((row) => askLocal(row, q, fetchImpl).catch((e) => {
+    if (!(e instanceof ServiceError)) resting.set(row[1], Date.now() + REST_MS); // no connection or no answer in time
+    throw e;
+  }));
   if (q.m <= NAD_MAX_M && !(q.st && NOT_IN_NAD.has(q.st))) jobs.unshift(askNad(q, fetchImpl));
-  const got = await Promise.allSettled(jobs);
+  /** @type {PromiseSettledResult<Point[]>[]} */
+  const got = [];
+  await new Promise((/** @type {(v?: unknown) => void} */ done) => {
+    if (!jobs.length) { done(); return; }
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
+    const end = () => { clearTimeout(timer); done(); };
+    const add = (/** @type {PromiseSettledResult<Point[]>} */ g) => {
+      got.push(g);
+      if (got.length === jobs.length) end();
+      else if (!timer && g.status === 'fulfilled' && g.value.length) timer = setTimeout(end, PATIENCE_MS);
+    };
+    for (const j of jobs) j.then((value) => add({ status: 'fulfilled', value }), (reason) => add({ status: 'rejected', reason }));
+  });
   const seen = new Set();
   const points = got.flatMap((g) => (g.status === 'fulfilled' ? g.value : []))
     .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180)

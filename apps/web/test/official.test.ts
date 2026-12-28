@@ -357,6 +357,22 @@ describe('/api/points', () => {
     await lookup({ n: '1', lat: 39.9, lon: -86.3, m: 8000, st: 'IN' }, f);
     expect(hosts).toEqual([]);
   });
+  it('a slow office does not hold an address another one has given, and one that is silent gets a rest', async () => {
+    const at = { n: '3033', lat: 38.627, lon: -90.199, m: 700, st: 'NV' }; // NV: the federal service is not asked
+    const near = servicesAt(36.2146, -115.1295);
+    expect(near.length).toBeGreaterThan(1);
+    const asked: string[] = [];
+    const f = async (u: string, init: any) => {
+      asked.push(new URL(u).host);
+      if (u.includes('clarkcountynv')) return json({ features: [{ attributes: { strno: 3033, strname: 'LOSEE', strtype: 'RD' }, geometry: { x: -115.13, y: 36.2146 } }] });
+      await new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('', 'TimeoutError'))));
+      throw new Error('never');
+    };
+    const t = Date.now();
+    const r = await lookup({ ...at, lat: 36.2146, lon: -115.1295 }, f as any);
+    expect(r.points).toHaveLength(1);
+    expect(Date.now() - t).toBeLessThan(1500);
+  });
   it('a huge or broken answer is refused', async () => {
     await expect(askNad(Q, async () => new Response('x', { headers: { 'content-length': '99999999' } }))).rejects.toThrow('big');
     await expect(askNad(Q, async () => json({ error: { code: 400 } }))).rejects.toThrow();
