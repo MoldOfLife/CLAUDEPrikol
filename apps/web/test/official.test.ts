@@ -129,6 +129,24 @@ describe('where the truck turns in', () => {
     const across = way(4, { highway: 'service' }, [[LAT - 0.00135, LON - 0.0008], [LAT - 0.003, LON - 0.0008]]);
     expect(pickEntry([nandina, across], 'Nandina Ave', at)!.lon).toBeCloseTo(LON, 6);
   });
+  it('a divided road: neither the neighbour\u2019s driveway across it nor a gap in the median, even when they come nearer to the property', () => {
+    const line = (id: number, d: number) => way(id, { highway: 'secondary', name: 'Losee Road' }, [[LAT - 0.00135 - d, LON - 0.004], [LAT - 0.00135 - d, LON + 0.004]]);
+    const road = [line(10, 0), line(11, 0.00015)];
+    const theirs = way(12, { highway: 'service' }, [[LAT - 0.0015, LON - 0.0012], [LAT - 0.0018, LON - 0.0011], [LAT - 0.0018, LON]]);
+    const gap = way(13, { highway: 'service' }, [[LAT - 0.0015, LON + 0.0005], [LAT - 0.00135, LON + 0.0005]]);
+    const e = pickEntry([...road, theirs, gap], 'Losee Rd', at)!;
+    expect(e.lon).toBeCloseTo(LON, 6);
+    expect(e.lat).toBeCloseTo(LAT - 0.00135, 6);
+    expect(pickEntry([...road, theirs, gap, drive], 'Losee Rd', at)!.lon).toBeCloseTo(LON + 0.0012, 6);
+    // one line over both sides of the street leads to the property as well
+    const both = way(14, { highway: 'service' }, [[LAT - 0.002, LON - 0.0009], [LAT - 0.0015, LON - 0.0009], [LAT - 0.00135, LON - 0.0009], [LAT - 0.0008, LON - 0.0009]]);
+    expect(pickEntry([...road, theirs, gap, both], 'Losee Rd', at)!.lon).toBeCloseTo(LON - 0.0009, 6);
+  });
+  it('a street that turns around the property: a driveway from its other leg counts', () => {
+    const bend = way(15, { highway: 'residential', name: 'Losee Road' }, [[LAT - 0.00135, LON - 0.004], [LAT - 0.00135, LON + 0.0015], [LAT + 0.003, LON + 0.0015]]);
+    const side = way(16, { highway: 'service' }, [[LAT - 0.0003, LON + 0.0015], [LAT - 0.0003, LON + 0.0006]]);
+    expect(pickEntry([bend, side], 'Losee Rd', at)).toMatchObject({ lat: LAT - 0.0003, lon: LON + 0.0015 });
+  });
   it('a gate signed for trucks wins over a nearer one; closed to trucks never', () => {
     const cars = way(5, { highway: 'service' }, [[LAT - 0.00135, LON - 0.0008], [LAT, LON - 0.0008]]);
     const trucks = { ...drive, tags: { highway: 'service', hgv: 'designated' } };

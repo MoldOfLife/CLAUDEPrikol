@@ -161,8 +161,10 @@ async function tileAt(x: number, y: number, signal?: AbortSignal): Promise<Tile>
   }, signal);
 }
 
+/** A site is looked at this far around its point. */
+export const SITE_M = 350;
 /** Tiles around a spot into the browser ahead of time (the first suggestion is probably the one that is picked). */
-export function warmTiles(p: LL, m = 300): void {
+export function warmTiles(p: LL, m = SITE_M): void {
   for (const [x, y] of around(p, m)) void tileAt(x, y).catch(() => {});
 }
 

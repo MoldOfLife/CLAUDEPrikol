@@ -92,7 +92,6 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
       // one verified exact address (or, for a city, the finished list's first answer) is enough
       const sure = list.length > 0 && (addrQ ? !!list[0].exact && !ambiguous(list) : done);
       onPreview?.(sure && !list[0].coords ? list[0] : null);
-      if (sure && addrQ) void import('./tileSite').then((m) => m.warmTiles(list[0])).catch(() => {});
       if (enterPending.current && (sure || done)) {
         enterPending.current = false;
         if (sure) void pick(list[0]);
@@ -101,6 +100,14 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     }, TYPING_PAUSE_MS).finally(() => { if (!ac.signal.aborted) setBusy(false); });
     return () => { ac.abort(); setBusy(false); };
   }, [text, coord?.lat, coord?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the map around the suggestion that will probably be picked is fetched ahead: its building and entry are there at once
+  const next = open ? items[hi] : undefined;
+  useEffect(() => {
+    if (!next?.number) return;
+    const timer = window.setTimeout(() => void import('./tileSite').then((m) => m.warmTiles(next)).catch(() => {}), next.exact ? 0 : TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [next]);
 
   const refining = useRef<AbortController | null>(null);
   const current = useRef(value);

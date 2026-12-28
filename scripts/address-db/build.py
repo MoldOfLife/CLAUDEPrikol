@@ -64,6 +64,7 @@ c.execute("""create or replace table best as select o.n, o.key, o.dir, coalesce(
 c.execute("update off set lon=best.lon, lat=best.lat from best where off.n=best.n and off.key=best.key and off.dir=best.dir and off.zip=best.zip and off.st=best.st")
 say('points settled')
 
+APART = 'greatest(o.sy, o.sx*0.8) > 0.0027' # about 300 m
 # 1. a listing and its office point: same number, name, state, and the same ZIP or a place close by
 c.execute("""create or replace table hit as select b.n, b.key, b.dir, b.zip, b.st, arg_min(o.rowid, case when o.zip=b.zip then 0 else 1 end + case when o.dir=b.dir then 0 else 0.5 end + least(abs(o.lat-b.lat)+abs(o.lon-b.lon), 0.4)) oid
   from biz b join off o on o.n=b.n and o.key=b.key and o.st=b.st and (o.dir=b.dir or o.dir='' or b.dir='') and (o.zip=b.zip or (abs(o.lat-b.lat)<0.02 and abs(o.lon-b.lon)<0.025)) group by b.n, b.key, b.dir, b.zip, b.st""")
@@ -74,20 +75,30 @@ c.execute("""create or replace table street as with s as (select o.key, o.zip, o
     from off o join fst f on f.key=o.key and f.zip=o.zip and f.st=o.st left join (select distinct oid from hit) h on h.oid=o.rowid group by all)
   select o.rowid oid from off o join s using (key, zip, st) where s.freight >= 0.05 or s.business >= 0.3""")
 say('office addresses on business streets', one('select count(*) from street'))
-c.execute("""create or replace table rows as
-  select o.n, case when starts_with(lower(b.disp), lower(o.disp) || ' ') then b.disp else o.disp end disp, o.dir, o.key, o.f1, case when o.zip='' then b.zip else o.zip end zip, o.st, coalesce(b.city, o.city) city, o.lon, o.lat, true official, b.freight, b.conf, b.wide, abs(o.lat-b.lat)*111320 dy, abs(o.lon-b.lon)*111320*cos(radians(o.lat)) dx
-    from hit h join off o on o.rowid=h.oid join biz b on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st
-  union all select o.n, o.disp, o.dir, o.key, o.f1, o.zip, o.st, o.city, o.lon, o.lat, true, true, null, null, null, null from off o join street s on s.oid=o.rowid where o.zip<>''
-  union all select b.n, b.disp, b.dir, b.key, b.f1, b.zip, b.st, b.city, b.lon, b.lat, false, b.freight, b.conf, b.wide, null, null from biz b anti join hit h on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st""")
+# the office knows one address in two places (two towns of one ZIP, a wrong ZIP): the business stands at the one next to its listing
+c.execute(f"""create or replace table place as select h.oid, b.rowid bid, arg_min(o0.lon, abs(o0.lon-b.lon)+abs(o0.lat-b.lat)) lon, arg_min(o0.lat, abs(o0.lon-b.lon)+abs(o0.lat-b.lat)) lat
+  from hit h join off o on o.rowid=h.oid join biz b on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st
+  join off1 o0 on o.n=o0.n and o.key=o0.key and o.dir=o0.dir and o.st=o0.st and o.zip=coalesce(o0.zip,'') where {APART} group by 1, 2""")
+say('addresses in several places with a listing', one('select count(*) from place'))
+c.execute(f"""create or replace table rows as
+  select o.n, case when starts_with(lower(b.disp), lower(o.disp) || ' ') then b.disp else o.disp end disp, o.dir, o.key, o.f1, case when o.zip='' then b.zip else o.zip end zip, o.st, coalesce(b.city, o.city) city, coalesce(p.lon, o.lon) lon, coalesce(p.lat, o.lat) lat, true official, b.freight, b.conf, b.wide,
+      abs(coalesce(p.lat, o.lat)-b.lat)*111320 dy, abs(coalesce(p.lon, o.lon)-b.lon)*111320*cos(radians(o.lat)) dx, false two
+    from hit h join off o on o.rowid=h.oid join biz b on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st left join place p on p.oid=h.oid and p.bid=b.rowid
+  union all select o.n, o.disp, o.dir, o.key, o.f1, o.zip, o.st, o.city, o.lon, o.lat, true, true, null, null, null, null, {APART} from off o join street s on s.oid=o.rowid anti join hit h on h.oid=o.rowid where o.zip<>''
+  union all select b.n, b.disp, b.dir, b.key, b.f1, b.zip, b.st, b.city, b.lon, b.lat, false, b.freight, b.conf, b.wide, null, null, false from biz b anti join hit h on b.n=h.n and b.key=h.key and b.dir=h.dir and b.zip=h.zip and b.st=h.st""")
 say('rows', c.execute('select official, freight, count(*) from rows group by 1,2 order by 1,2').fetchall())
 
 # a listing far from everything else in its ZIP is misplaced
 c.execute("create or replace table mid as select zip, median(lat) la, median(lon) lo from rows group by zip")
 c.execute("delete from rows using mid where rows.zip=mid.zip and not official and (abs(lat-la)>0.35 or abs(lon-lo)>0.45)")
+# the office and the listing are far apart: by samples checked with the Census the office is right 9 times out of 10. Its point is
+# kept, but not called certain: the site then asks the live services as well. The same for an address in two places
+SURE = 'official and not two and coalesce(sqrt(dx*dx+dy*dy) < 500, true)'
+say('disputed', c.execute(f'select count(*) from rows where official and not ({SURE})').fetchone()[0])
 # what goes to the site: everything a freight business may stand at, and any business seen well enough
-c.execute(f"""copy (select n, disp, f1, zip, st, coalesce(city,''), round(lon,5), round(lat,5), official::int from rows
+c.execute(f"""copy (select n, disp, f1, zip, st, coalesce(city,''), round(lon,5), round(lat,5), ({SURE})::int from rows
   where length(zip)=5 and (official or ((freight or conf >= 0.6) and coalesce(wide, 0) < 0.008))
-  qualify row_number() over (partition by n, key, dir, zip order by official desc, freight desc, conf desc nulls last) = 1) to '{W}/rows.tsv' (format csv, header false, delimiter '\t', quote '', escape '')""")
+  qualify row_number() over (partition by n, key, dir, zip order by official desc, ({SURE}) desc, freight desc, conf desc nulls last) = 1) to '{W}/rows.tsv' (format csv, header false, delimiter '\t', quote '', escape '')""")
 c.execute(f"""copy (select replace(name, '\t', ' '), upper(right(st, 2)), round(lat,4), round(lon,4), coalesce(pop, 0), coalesce(class, '') from '{W}/towns.parquet'
   where name is not null and upper(right(st, 2)) in {STATES} order by coalesce(pop, 0) desc, name) to '{W}/towns.tsv' (format csv, header false, delimiter '\t', quote '', escape '')""")
 # how mail names the town of a ZIP: by the listings (offices often write a district or a county)

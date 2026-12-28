@@ -10,7 +10,7 @@ import { officialPoints, pickOfficial, type OfficialPoint } from './official';
 import { meters, PRECISION_RANK, type P } from './precise';
 import { memGet, memPut, shared, storeGet, storePut } from './routeCache';
 import { cleanText } from './safe';
-import { tileSite } from './tileSite';
+import { SITE_M, tileSite } from './tileSite';
 import { nominatimTurn } from './geo';
 
 const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
@@ -196,6 +196,26 @@ function withContinuation(own: OsmEl[], ways: OsmEl[], street: string): OsmEl[] 
   return all;
 }
 
+/** Do two short lines cross? (flat math) */
+function cross(a: LL, b: LL, c: LL, d: LL): boolean {
+  const side = (p: LL, q: LL, r: LL) => (q.lon - p.lon) * (r.lat - p.lat) - (q.lat - p.lat) * (r.lon - p.lon);
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+}
+/** The street runs between the two spots: what lies there belongs to the neighbour across the road. */
+function acrossStreet(own: OsmEl[], q: LL, at: LL): boolean {
+  const nearest = (p: LL) => own.map((w) => footOn(w.geometry!, p)).reduce((a, b) => (b.d < a.d ? b : a));
+  const a = nearest(at), b = nearest(q);
+  if (a.d < SIDE_M) return false; // the property's point is on the street itself: its side is not known
+  const k = Math.cos((at.lat * Math.PI) / 180) ** 2;
+  const facing = (at.lon - a.lon) * (q.lon - b.lon) * k + (at.lat - a.lat) * (q.lat - b.lat);
+  return facing < 0 && own.some((w) => w.geometry!.some((p, i, g) => i > 0 && cross(g[i - 1], p, q, at)));
+}
+const SIDE_M = 8;
+/** Does this driveway leave the street on the property's side? (Not one across the road, nor a gap in the median.) */
+function onOwnSide(own: OsmEl[], g: LL[], at: LL): boolean {
+  return g.some((q) => own.every((o) => footOn(o.geometry!, q).d > TOUCH_M) && !acrossStreet(own, q, at));
+}
+
 /**
  * Where the truck turns in: the driveway from the address's own street that leads toward the property
  * (one signed for trucks first), else the spot on that street nearest to it. Null when the street is not in the data.
@@ -220,10 +240,11 @@ export function pickEntry(els: OsmEl[], street: string, at: LL, gate?: LL): Acce
     const t = w.tags!;
     if (t.highway !== 'service' || t.access === 'no' || t.hgv === 'no' || /^(parking_aisle|drive-through|emergency_access)$/.test(t.service ?? '')) continue;
     const g = w.geometry!;
+    let side: boolean | undefined;
     for (const p of g) {
       if (meters(p, foot) > DRIVEWAY_M) continue;
       const from = own.find((o) => footOn(o.geometry!, p).d < TOUCH_M);
-      if (!from) continue;
+      if (!from || !(side ??= onOwnSide(own, g, at))) continue;
       const road = nameOf(from);
       const out = meters(p, to);
       if (!g.some((x) => meters(x, to) < out - 5)) continue; // leads away from the property
@@ -237,7 +258,6 @@ export function pickEntry(els: OsmEl[], street: string, at: LL, gate?: LL): Acce
 export interface Site { building: BuildingHit | null; entry: Access | null; /** the building that stands on the asked spot, whatever its tags */ under: BuildingHit | null }
 
 /** How far around the property the tiles are read: whole tiles, so nearly always one or two of them. */
-const AROUND_M = 350;
 
 /** The building with this number, the building on this spot, the address's street and its driveways. */
 export async function findSite(p: P, want: ParsedAddress, signal?: AbortSignal, gate?: LL): Promise<Site | null> {
@@ -250,7 +270,7 @@ export async function findSite(p: P, want: ParsedAddress, signal?: AbortSignal, 
     const R = p.precision === 'building' ? 150 : 350;
     let els: OsmEl[] = [], site: Site | null = null;
     try { // the map's own tiles: fast, always there
-      for (const m of [AROUND_M, OWN_STREET_M]) { // a second look only when the street is not among the nearest ones
+      for (const m of [SITE_M, OWN_STREET_M]) { // a second look only when the street is not among the nearest ones
         const t = await tileSite(p, m, sig);
         els = [...t.els, ...numbered(t.numbers, t.els, want, p, R)];
         site = siteFrom(els, p, want, gate);
@@ -329,7 +349,7 @@ export async function signedGate(p: P, want: ParsedAddress, signal?: AbortSignal
       + `way(around:350,${at})["highway"="service"]["name"~"truck|delivery|receiving|shipping",i];out tags geom 30;`;
     const signs = await overpass(q, sig, 1500, 6000);
     if (!signs.length) { memPut(key, { a: null }, 600_000); return null; } // none, or the servers are down: not asked again for a while
-    const t = await tileSite(p, AROUND_M, sig);
+    const t = await tileSite(p, SITE_M, sig);
     const streets = t.els.filter((e) => e.tags?.highway && e.tags.highway !== 'service');
     const plain = pickEntry(streets, want.street!, p);
     const a = pickEntry([...streets, ...signs], want.street!, p);
