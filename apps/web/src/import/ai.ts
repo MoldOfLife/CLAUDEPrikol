@@ -29,11 +29,11 @@ export const MAX_SEND = 3_600_000;
 /** The server gives up after 50 s; if even that does not come, the page stops waiting. */
 export const WAIT_MS = 65_000;
 
-async function post(body: unknown, signal?: AbortSignal): Promise<any> {
+async function post(body: unknown, signal?: AbortSignal, waitMs = WAIT_MS): Promise<any> {
   const ac = new AbortController();
   const stop = () => ac.abort();
   if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, WAIT_MS);
+  const timer = setTimeout(stop, waitMs);
   let r: Response, j: any;
   try {
     r = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
@@ -165,6 +165,25 @@ export async function aiLetter(facts: LetterFacts, signal?: AbortSignal): Promis
   const j = await post({ task: 'letter', facts }, signal);
   if (typeof j?.letter?.text !== 'string' || !j.letter.text.trim()) throw new AiError('fail');
   return { text: j.letter.text, leftToday: Number(j.leftToday) || 0 };
+}
+
+// ---- ELD screenshot ----
+
+/** One driver as the AI copied it: times exactly as written on the screen ("6h 24m"), turned into minutes by our own code. */
+export interface AiEldDriver { name: string; status: 'driving' | 'on_duty' | 'off_duty' | 'sleeper' | 'unknown'; statusTime: string; drive: string; shift: string; cycle: string }
+
+/** The picture is redrawn as a JPEG first: nothing hidden in the file (place, device) goes along. The page reads it too, so it does not wait long. */
+export async function aiEld(picture: Blob, signal?: AbortSignal): Promise<AiEldDriver[]> {
+  const bmp = await createImageBitmap(picture);
+  let part: AiPart;
+  try { part = await drawJpeg(bmp, 2000, 0.92); } finally { bmp.close(); }
+  const j = await post({ task: 'eld', parts: [part] }, signal, 26_000);
+  if (!Array.isArray(j?.eld?.drivers)) throw new AiError('fail');
+  const s = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v, max) : '');
+  return j.eld.drivers.slice(0, 12).map((d: any): AiEldDriver => ({
+    name: s(d?.name, 60), status: ['driving', 'on_duty', 'off_duty', 'sleeper'].includes(d?.status) ? d.status : 'unknown',
+    statusTime: s(d?.statusTime, 20), drive: s(d?.drive, 20), shift: s(d?.shift, 20), cycle: s(d?.cycle, 20),
+  }));
 }
 
 // ---- what is sent ----
