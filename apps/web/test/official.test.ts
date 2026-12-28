@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compareAddress, parseStreet, parseUsAddress, sameStreet } from '../src/addressMatch';
-import { findAccess, findSite, pickEntry, resolvePrecise } from '../src/entry';
+import { findAccess, findSite, pickAccess, pickEntry, resolvePrecise } from '../src/entry';
 import { officialPlaces, pickOfficial, type OfficialPoint } from '../src/official';
 import { ambiguous, meters, mergeSame, order, rate } from '../src/precise';
 import { clearCaches, dropOldCaches } from '../src/routeCache';
@@ -133,6 +134,25 @@ describe('where the truck turns in', () => {
     const trucks = { ...drive, tags: { highway: 'service', hgv: 'designated' } };
     expect(pickEntry([nandina, cars, trucks], 'Nandina Ave', at)!.lon).toBeCloseTo(LON + 0.0012, 6);
     expect(pickEntry([nandina, cars, { ...drive, tags: { highway: 'service', hgv: 'no' } }], 'Nandina Ave', at)!.lon).toBeCloseTo(LON - 0.0008, 6);
+  });
+  it('the road changes its kind at a crossing: the piece in front of the property, not the next corner', () => {
+    const road = way(6, { highway: 'secondary', name: 'San Michele Road' }, [[LAT - 0.002, LON + 0.0034], [LAT - 0.002, LON + 0.01]]);
+    const ave = [way(7, { highway: 'secondary', name: 'San Michele Avenue' }, [[LAT - 0.002, LON + 0.0034], [LAT - 0.002, LON + 0.0015]]),
+      way(8, { highway: 'secondary', name: 'San Michele Avenue' }, [[LAT - 0.002, LON + 0.0015], [LAT - 0.002, LON - 0.004]])];
+    const e = pickEntry([lane, road, ...ave], 'San Michele Rd', at)!;
+    expect(e.road).toBe('San Michele Avenue');
+    expect(e.lon).toBeCloseTo(LON, 6);
+    // another road of that name that does not touch the street is somewhere else
+    const apart = way(9, { highway: 'residential', name: 'San Michele Court' }, [[LAT - 0.0005, LON - 0.001], [LAT - 0.0005, LON + 0.001]]);
+    expect(pickEntry([road, apart], 'San Michele Rd', at)!.road).toBe('San Michele Road');
+    // the street itself is about as near: it stays
+    const own = way(10, { highway: 'secondary', name: 'San Michele Road' }, [[LAT - 0.0022, LON - 0.004], [LAT - 0.0022, LON + 0.0034], [LAT - 0.002, LON + 0.0034]]);
+    expect(pickEntry([own, ...ave], 'San Michele Rd', at)!.road).toBe('San Michele Road');
+    // the router's list of nearest roads is read the same way (live answer for this warehouse, 28.12.2026)
+    const wp = (name: string, distance: number, lat: number, lon: number) => ({ name, distance, location: [lon, lat] as [number, number] });
+    const wps = [wp('', 60, 33.8726, -117.2381), wp('Cardinal Avenue', 200, 33.87368, -117.23914), wp('San Michele Avenue', 221, 33.87007, -117.23817), wp('San Michele Avenue', 368, 33.87007, -117.235), wp('San Michele Road', 381, 33.87007, -117.23482)];
+    expect(pickAccess(wps, 'San Michele Rd')).toMatchObject({ road: 'San Michele Avenue', lon: -117.23817 });
+    expect(compareAddress(parseUsAddress('24208 San Michele Rd'), { number: '24208', street: 'San Michele Avenue' })).toEqual(['street']);
   });
   it('the street is not in the data: nothing is made up', () => {
     expect(pickEntry([lane, drive], 'Nandina Ave', at)).toBeNull();
@@ -289,6 +309,14 @@ describe('/api/points', () => {
     }
     expect(servicesAt(36.2146, -115.1295).map((r: any) => r[7])).toContain('nv/clark');
     expect(servicesAt(34.05, -118.24).map((r: any) => r[7])).toContain('ca/los_angeles');
+  });
+  it('every service is credited, none forbids use by a company', () => {
+    const credits = readFileSync(new URL('../public/address-credits.txt', import.meta.url), 'utf8');
+    const rows = credits.split('\n').filter((l) => /, (CA|FL|GA|HI|LA|MI|MS|NH|NV|PA|SC|SD|WY)( \||$)/.test(l));
+    expect(rows).toHaveLength(new Set(SOURCES.map((r: any) => r[7].replace(/\.\d+$/, ''))).size);
+    expect(credits).toContain('Clark, NV');
+    expect(credits).not.toMatch(/not for commercial/i);
+    expect(SOURCES.map((r: any) => r[7])).not.toContain('pa/bucks');
   });
   const clark = SOURCES.find((r: any) => r[7] === 'nv/clark');
   it('a parcel becomes its middle; only address fields are asked for and returned', async () => {

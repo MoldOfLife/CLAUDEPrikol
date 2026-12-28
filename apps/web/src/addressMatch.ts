@@ -173,6 +173,16 @@ export function sameStreet(a: string, b: string): boolean {
   return true;
 }
 
+/**
+ * "San Michele Road" and "San Michele Avenue": one name, two kinds of street. Often one road that changes its kind
+ * at a crossing, but it can be two roads, so it is never taken for the same street in an address check.
+ */
+export function sameNameOtherType(a: string, b: string): boolean {
+  const x = parseStreet(a), y = parseStreet(b);
+  return !!x.type && !!y.type && x.type !== y.type && !!x.core && x.core.replace(/ /g, '') === y.core.replace(/ /g, '')
+    && !(x.dir && y.dir && x.dir !== y.dir);
+}
+
 /** Everything in the request that the candidate contradicts. Empty = consistent. */
 export function compareAddress(want: ParsedAddress, got: Candidate): Mismatch[] {
   const bad: Mismatch[] = [];

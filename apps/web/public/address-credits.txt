@@ -1,0 +1,521 @@
+HOS ETA: where the address points come from
+
+National Address Database, US Department of Transportation (public domain): https://www.transportation.gov/gis/national-address-database
+Buildings, streets and house numbers: (c) OpenStreetMap contributors, ODbL: https://www.openstreetmap.org/copyright
+Address ranges: US Census Bureau (public domain)
+List of county and city services: OpenAddresses, https://openaddresses.io
+
+County and city address services (place | publisher to be named | terms | link to the terms).
+The points are shown as they are given, without any warranty of the publishers.
+
+Alameda, CA | https://www.acgov.org/acdata/terms.htm
+Alpine, CA
+Amador, CA
+Butte, CA
+Calaveras, CA
+City of Anaheim, CA
+City of Bakersfield, CA | https://www.bakersfieldcity.us/958/GIS-Data-Disclaimer
+City of Bishop, CA | County of Inyo, California
+City of Brea, CA
+City of Burbank, CA
+City of Carson, CA
+City of Culver City, CA
+City of Cupertino, CA
+City of Cupertino2, CA
+City of Elk Grove, CA | https://www.elkgrovecity.org/departments-and-divisions/geographic-information-systems
+City of Eureka, CA | City of Eureka
+City of Fullerton, CA | City of Fullerton
+City of Hayward, CA
+City of Hermosa Beach, CA
+City of Huntington Beach, CA
+City of Irvine, CA
+City of Lake Forest, CA
+City of Long Beach, CA
+City of Manteca, CA | City of Manteca | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/
+City of Mountain View, CA
+City of Orange, CA
+City of Orland, CA | City of Orland
+City of Palo Alto, CA
+City of Porterville, CA
+City of Rancho Cucamonga, CA
+City of Redding, CA
+City of Redlands, CA
+City of Riverside, CA
+City of San Diego, CA | City of San Diego, Development Services Department | The data is provided as is, with no warranties of accuracy or completeness. | https://webmaps.sandiego.gov/arcgis/rest/services/DSD/APO/MapServer/4/iteminfo?f=pjson
+City of San Jose, CA
+City of San Luis Obispo, CA | https://gis-slocity.hub.arcgis.com/
+City of Santa Clara, CA | PDDL | https://public-gis-missioncity.opendata.arcgis.com/pages/terms-of-use
+City of Santa Cruz, CA | City of Santa Cruz
+City of Santa Maria, CA
+City of Sunnyvale, CA
+City of Temecula, CA
+City of Visalia, CA | https://geodata.visalia.city/
+City of West Sacramento, CA | City of West Sacramento | https://experience.arcgis.com/experience/dc1e7461723a436d9efacaf9be8e0c66
+City of Whittier, CA
+Colusa, CA
+Contra Costa, CA | https://gis.cccounty.us/Downloads/General%20County%20Data/Data%20Disclaimer.pdf
+Del Norte, CA
+El Dorado, CA
+Fresno, CA | https://www.fresnocountyca.gov/Departments/County-Administrative-Office/Public-Records-Request
+Glenn, CA
+Humboldt, CA
+Imperial, CA
+Kings, CA
+Lake, CA
+Lassen, CA
+Los Angeles, CA | Los Angeles County | license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use | https://lacounty.maps.arcgis.com/sharing/rest/content/items/fa47b95a2f704df094cc19b834f4fb07/data
+Madera, CA
+Marin, CA
+Mariposa, CA
+Mendocino, CA
+Merced, CA
+Mono, CA | Mono County | CC BY-SA 4.0 | https://creativecommons.org/licenses/by-sa/4.0
+Monterey, CA
+Napa, CA | Napa County | Public Domain Dedication and License (PDDL) v1.0 | https://opendatacommons.org/licenses/pddl/1-0/
+Nevada, CA | Nevada County | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0
+Orange, CA | CC0 1.0 | https://creativecommons.org/publicdomain/zero/1.0/
+Placer, CA | https://www.placer.ca.gov/departments/communitydevelopment/gis/gis_download
+Sacramento, CA | Sacramento County | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0
+San Benito, CA
+San Joaquin, CA | https://sjmap.org/disclaimer.htm
+San Luis Obispo, CA
+San Mateo, CA | Public Domain | https://www.smcgov.org/endorsement-disclaimers
+Santa Barbara, CA
+Santa Clara, CA
+Santa Cruz, CA | Santa Cruz County | All datasets are free to download, use, and share without attribution. | https://www.santacruzcountyca.gov/departments/geographicinformationsystems(gis).aspx
+Shasta, CA | Shasta County GIS | https://gis.shastacounty.gov/Disclaimer/ShastaCountyDataDisclaimer.pdf
+Siskiyou, CA
+Solano, CA
+Sonoma, CA | County of Sonoma
+Stanislaus, CA | Indemnification | https://gis2.stancounty.com/portal/home/item.html?id=2d32837e108940fca1be9c20993e2d75
+Sutter, CA
+Tehama, CA
+Trinity, CA
+Tulare, CA
+Tuolumne, CA
+Ventura, CA
+Yolo, CA | https://www.yolocounty.org/government/general-government-departments/innovation-and-technology-services/geographical-information-system/data-downloads
+Yuba, CA
+Alachua, FL
+Baker, FL
+Bay, FL
+Brevard, FL
+Broward, FL
+Citrus, FL
+City of Cape Coral, FL
+City of Fort Lauderdale, FL
+City of Gainesville, FL
+City of Lakeland, FL | City of Lakeland, Florida GIS Division
+City of Miami, FL | City of Miami, Department of Innovation and Technology, GIS Team | Creative Commons Attribution 4.0 International License | https://datahub-miamigis.opendata.arcgis.com/datasets/f12e4de69f2a474a8c29c8e8664f75c2
+City of Pinellas Park, FL
+City of West Palm Beach, FL | City of West Palm Beach
+Columbia, FL
+Desoto, FL
+Duval, FL
+Escambia, FL | Escambia County Property Appraiser
+Flagler, FL
+Hardee, FL
+Hendry, FL
+Hernando, FL
+Highlands, FL
+Hillsborough, FL | Hillsborough County | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/
+Indian River, FL
+Lake, FL | Public Domain
+Lee, FL | Indemnification | https://www.leegov.com/gis/data/gis-data
+Leon, FL
+Manatee, FL | Manatee County | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/
+Marion, FL
+Martin, FL
+Miami-Dade, FL | CC0 1.0 | https://gis-mdc.opendata.arcgis.com/pages/open-data-policy
+Nassau, FL
+Orange, FL | Public Domain
+Osceola, FL
+Pasco, FL
+Pinellas, FL | Indemnification
+Polk, FL | Polk County Board of County Commissioners
+Putnam, FL
+Santa Rosa, FL
+Sarasota, FL | Public Domain
+St-Johns, FL
+St-Lucie, FL
+Sumter, FL | https://www.arcgis.com/apps/webappviewer/index.html?id=0f1f020d62c242bcaeb8689876d99881
+Volusia, FL | Public Domain
+Walton, FL | Indemnification | https://www.co.walton.fl.us/index.aspx?nid=926
+Atkinson, GA
+Baldwin, GA
+Barrow, GA
+Bartow, GA
+Ben Hill, GA
+Berrien, GA
+Bibb, GA
+Brooks, GA
+Bryan, GA
+Bulloch, GA
+Burke, GA | Burke County, GA
+Camden, GA | Camden County Board of Commissioners
+Charlton, GA
+Chatham, GA | SAGIS
+Chattahoochee, GA
+Chattooga, GA
+Cherokee, GA | Cherokee County GIS
+City of Alma, GA
+City of Alpharetta, GA
+City of Athens, GA | Athens-Clarke County Unified Government | https://creativecommons.org/licenses/by/4.0/
+City of Atlanta, GA
+City of Brookhaven, GA | City of Brookhaven
+City of Johns Creek, GA | City of Johns Creek, GA | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/
+City of Marietta, GA
+City of Roswell, GA
+City of Sandy Springs, GA | City of Sandy Springs, Georgia | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/
+Clayton, GA
+Cobb, GA
+Coffee, GA
+Columbia, GA | Columbia County GIS
+Cook, GA
+Coweta, GA | Coweta County GIS
+Dade, GA
+Dawson, GA
+Decatur, GA
+Dekalb, GA | DeKalb County | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/
+Dougherty, GA
+Douglas, GA
+Evans, GA
+Fayette, GA
+Floyd, GA
+Forsyth, GA
+Franklin, GA | Franklin County Board of Commissioners GIS
+Fulton, GA | Indemnification
+Glascock, GA
+Glynn, GA
+Gordon, GA
+Greene, GA | Greene County, GA
+Gwinnett, GA
+Habersham, GA
+Hall, GA
+Harris, GA
+Henry, GA
+Irwin, GA
+Jackson, GA
+Lanier, GA
+Laurens, GA
+Lee, GA
+Liberty, GA
+Long, GA
+Lowndes, GA
+Lumpkin, GA
+Macon, GA
+Marion, GA
+Mcduffie, GA
+Mcintosh, GA
+Meriwether, GA
+Montgomery, GA
+Morgan, GA
+Muscogee, GA
+Newton, GA
+Paulding, GA
+Peach, GA
+Pierce, GA | Southeast Georgia Regional Commission (SGRC) Regional GIS
+Randolph, GA
+Richmond, GA
+Rockdale, GA | Rockdale County GIS
+Schley, GA
+Screven, GA
+Spalding, GA | Spalding County Government
+Stewart, GA
+Sumter, GA | City of Americus, Sumter County, KCS
+Talbot, GA
+Telfair, GA | Telfair County
+Thomas, GA
+Tift, GA
+Toombs, GA
+Troup, GA
+Turner, GA
+Union, GA | Union County, GA
+Walker, GA
+Ware, GA
+Whitfield, GA
+Worth, GA
+Hawaii, HI | County of Hawaii Planning Department
+Kauai, HI
+Maui, HI
+Ascension, LA | Ascension Parish Government
+Assumption, LA
+Beauregard, LA
+Bossier, LA | Bossier Parish GIS Department
+Caddo, LA
+Catahoula, LA
+City of Alexandria, LA
+City of Denham Springs, LA
+City of New Iberia, LA
+Claiborne, LA
+Concordia, LA
+Desoto, LA
+East Baton Rouge Parish, LA
+East Feliciana, LA
+Iberia, LA
+Jefferson Parish, LA
+Lafayette, LA
+Lafourche, LA | Lafourche Parish Government
+Lincoln, LA
+Livingston, LA | Livingston Parish Government
+Natchitoches, LA | City of Natchitoches
+Pointe Coupee, LA
+Rapides, LA
+Richland, LA
+St Charles Parish, LA
+St James, LA
+St John The Baptist Parish, LA
+St Martin, LA
+St Mary, LA
+St Tammany Parish, LA
+Terrebonne, LA
+Vermilion, LA | Vermilion Parish
+Washington, LA
+Webster, LA
+West Baton Rouge, LA | W.B.R. Parish, Fenstermaker
+West Feliciana, LA
+Alcona, MI
+Allegan, MI
+Antrim, MI
+Arenac, MI
+Barry, MI
+Bay, MI | Bay County Road Commission
+Benzie, MI | Benzie County
+Berrien, MI
+Branch, MI
+Cass, MI | Cass County GIS
+Cheboygan, MI | Cheboygan County
+City of Coopersville, MI
+City of Detroit, MI | public domain
+City of Flint, MI
+City of Monroe, MI | City of Monroe, MI
+City of Rochester, MI | City of Rochester Hills
+City of Tecumseh, MI
+Eaton, MI
+Emmet, MI
+Grand Traverse, MI | Grand Traverse County GIS Department
+Hillsdale, MI
+Ingham, MI
+Jackson, MI
+Kalamazoo, MI
+Lenawee, MI | Lenawee County
+Marquette, MI
+Midland, MI
+Monroe, MI
+Muskegon, MI
+Oakland, MI | Oakland County | You may retrieve, download, copy, modify, translate, adapt, distribute, sort, search, and reuse Open Data for any lawful purpose.
+Ottawa, MI | Ottawa County GIS
+Presque Isle, MI | Presque Isle County
+Semcog, MI | SEMCOG | SEMCOG Copyright License Agreement: perpetual, non-exclusive, royalty-free license to use, reproduce, modify, distribute, publish, transmit, display and crea... | https://maps-semcog.opendata.arcgis.com/pages/copyright-license-agreement
+St Clair, MI | St. Clair County GIS
+Troy, MI
+Washtenaw, MI
+Wayne, MI
+Adams, MS
+Alcorn, MS
+Amite, MS
+Attala, MS
+Benton, MS
+Bolivar, MS
+Calhoun, MS
+Chickasaw, MS
+Choctaw, MS
+City of Diamondhead, MS
+City of Diberville, MS | City of D'Iberville, MS
+City of Gulfport, MS | City of Gulfport GIS
+City of Ocean Springs, MS
+City of Pascagoula, MS | City of Pascagoula
+City of Vicksburg, MS
+Claiborne, MS
+Clarke, MS
+Coahoma, MS
+Copiah, MS
+Covington, MS
+Desoto, MS
+Greene, MS | Greene County, Mississippi
+Hancock, MS
+Harrison, MS
+Hinds, MS
+Itawamba, MS
+Jackson, MS
+Jefferson, MS
+Jones, MS
+Lafayette, MS
+Lauderdale, MS
+Madison, MS
+Noxubee, MS
+Oktibbeha, MS
+Pearl River, MS
+Pontotoc, MS | Pontotoc County, Mississippi
+Prentiss, MS
+Rankin, MS
+Simpson, MS
+Smith, MS
+Statewide-East, MS
+Statewide-Partial, MS
+Statewide-West, MS
+Warren, MS | Warren County, Mississippi
+Wayne, MS
+Webster, MS
+Winston, MS
+Yazoo, MS | Yazoo County Tax Assessor
+City of Nashua, NH | City of Nashua, NH
+Statewide, NH
+Carson City, NV
+Churchill, NV
+Clark, NV
+Douglas, NV
+Elko, NV
+Eureka, NV | Eureka County
+Henderson, NV | https://www.cityofhenderson.com/gis/disclaimer.php
+Humboldt, NV
+Lander, NV | Lander County
+Las Vegas, NV
+Lincoln, NV | Lincoln County, Nevada
+Lyon, NV | Lyon County, NV Assessor's Office
+Nye, NV
+Pershing, NV
+Storey, NV
+Washoe, NV
+White Pine, NV
+Adams, PA
+Allegheny, PA
+Beaver, PA
+Bedford, PA
+Berks, PA
+Blair, PA
+Bradford, PA
+Butler, PA | Butler County GIS/Mapping Department | https://www.butlercountypa.gov/353/Mapping
+Cambria, PA
+Carbon, PA
+Centre, PA
+City of Allentown, PA
+Clarion, PA | Clarion County GIS
+Clearfield, PA | Clearfield County GIS Department
+Clinton, PA
+Columbia, PA | Columbia County, Pennsylvania GIS Department | https://www.pasda.psu.edu/uci/DataSummary.aspx?dataset=2552
+Crawford, PA
+Cumberland, PA
+Delaware, PA | Delaware County Emergency Services
+Erie, PA | Erie County, Pennsylvania GIS
+Fayette, PA | Fayette County, Pennsylvania
+Forest, PA
+Franklin, PA
+Greene, PA
+Huntingdon, PA
+Indiana, PA | Indiana County, Pennsylvania
+Jefferson, PA | North Central Pennsylvania Regional Planning and Development Commission
+Juniata, PA
+Lackawanna, PA | City of Scranton GIS | PDDL 1.0 | https://opendatacommons.org/licenses/pddl/summary/
+Lancaster, PA
+Lebanon, PA
+Luzerne, PA
+Lycoming, PA
+Mckean, PA | McKean County GIS | https://www.mckeancountypa.gov/Document%20Center/Departments/GIS/GIS%20Forms/McKean%20County%20GIS%20Disclaimer.pdf
+Mifflin, PA | Mifflin County GIS
+Monroe, PA
+Montgomery, PA
+Northampton, PA
+Northumberland, PA
+Perry, PA | Perry County GIS
+Pike, PA
+Potter, PA | Potter County GIS/Planning Department
+Snyder, PA | Snyder County, Pennsylvania (via PASDA)
+Somerset, PA | Somerset County, Pennsylvania | Access_Constraints: None. Use_Constraints: None. | https://www.pasda.psu.edu/uci/FullMetadataDisplay.aspx?file=SomersetCountyHouseNumbers202409.xml
+Sullivan, PA
+Susquehanna, PA
+Tioga, PA | Tioga County GIS Department
+Union, PA | Union County Geospatial Information & Technology Department
+Venango, PA | Venango County
+Warren, PA
+Washington, PA | Washington County GIS
+Wayne, PA
+Westmoreland, PA | Westmoreland County GIS
+Wyoming, PA
+York, PA
+Aiken, SC
+Anderson, SC
+Beaufort, SC
+Berkeley, SC
+Calhoun, SC | Calhoun County Assessor
+Charleston, SC
+City of Charleston, SC | https://www.charleston-sc.gov/1570/Open-Data#docaccess-d5c64aca5fe319069a9cb6bfb6b2ce2b
+City of Conway, SC | City of Conway GIS
+City of Greenville, SC | City of Greenville, SC
+City of Myrtle Beach, SC | City of Myrtle Beach GIS Division
+City of Rock Hill, SC
+City of Spartanburg, SC | City of Spartanburg, South Carolina
+City of Summerville, SC | Town of Summerville, SC
+Colleton, SC
+Darlington, SC
+Dorchester, SC | Dorchester County GIS Dept
+Florence, SC
+Georgetown, SC
+Greenwood, SC | Greenwood County GIS
+Hampton, SC
+Hilton Head Island, SC | Town of Hilton Head Island, SC
+Horry, SC
+Jasper, SC
+Kershaw, SC
+Laurens, SC
+Lexington, SC
+Marlboro, SC
+Newberry, SC
+Oconee, SC
+Orangeburg, SC
+Pickens, SC
+Saluda, SC
+Sumter, SC
+Union, SC
+York, SC
+Aurora, SD | Aurora County, SD / Planning and Development District III
+Beadle, SD
+Bennett, SD
+Bon Homme, SD
+Brule, SD
+Buffalo, SD
+Butte, SD
+Campbell, SD
+Charles Mix, SD
+City of Sioux Falls, SD
+Clark, SD | Clark County, SD / First District Association of Local Governments
+Codington, SD
+Davison, SD
+Day, SD
+Douglas, SD
+Edmunds, SD | Edmunds County, SD / First District Association of Local Governments
+Faulk, SD
+Grant, SD
+Gregory, SD
+Hamlin, SD
+Hand, SD | Hand County, SD / First District Association of Local Governments
+Hanson, SD
+Hughes, SD | Hughes County, SD / Planning and Development District III
+Hutchinson, SD
+Jackson, SD | Jackson County, SD / Planning and Development District III
+Jerauld, SD
+Jones, SD
+Kingsbury, SD
+Lawrence, SD
+Lincoln, SD
+Mcpherson, SD
+Miner, SD
+Minnehaha, SD
+Potter, SD
+Sanborn, SD
+Stanley, SD
+Statewide, SD
+Sully, SD
+Turner, SD
+Yankton, SD
+Ziebach, SD
+Campbell, WY
+City of Sheridan, WY
+Crook, WY
+Goshen, WY
+Laramie, WY
+Lincoln, WY
+Natrona, WY
+Niobrara, WY
+Statewide, WY
+Weston, WY

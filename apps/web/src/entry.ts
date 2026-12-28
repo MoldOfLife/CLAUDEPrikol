@@ -5,7 +5,7 @@
  *    warehouse: around its middle that is an unnamed yard lane, often reached from the other side of the block.
  * Loaded only when the first street address is picked (not part of the first page load).
  */
-import { compareAddress, sameStreet, type ParsedAddress } from './addressMatch';
+import { compareAddress, sameNameOtherType, sameStreet, type ParsedAddress } from './addressMatch';
 import { officialPoints, pickOfficial } from './official';
 import { meters, PRECISION_RANK, type P } from './precise';
 import { memGet, memPut, shared, storeGet, storePut } from './routeCache';
@@ -175,14 +175,39 @@ const OWN_STREET_M = 900;
 const DRIVEWAY_M = 200;
 
 /**
+ * One road may change its kind on the way: "San Michele Road" is "San Michele Avenue" west of a crossing, right in front of
+ * a warehouse with the address "San Michele Rd". Such a continuation is used only when it is nearer to the property by
+ * more than this; the page always names the road the truck turns in from.
+ */
+const CONTINUES_M = 100;
+/** The street's own pieces and those of the same name but another kind that join them end to end. */
+function withContinuation(own: OsmEl[], ways: OsmEl[], street: string): OsmEl[] {
+  const all = [...own];
+  const rest = new Set(ways.filter((w) => !own.includes(w) && roadNames(w.tags).some((n) => sameNameOtherType(street, n))));
+  const seen = new Set(own.flatMap((w) => w.geometry!.map(nodeKey)));
+  for (let grew = rest.size > 0; grew;) {
+    grew = false;
+    for (const w of rest) {
+      if (!w.geometry!.some((p) => seen.has(nodeKey(p)))) continue;
+      rest.delete(w); all.push(w); grew = true;
+      for (const p of w.geometry!) seen.add(nodeKey(p));
+    }
+  }
+  return all;
+}
+
+/**
  * Where the truck turns in: the driveway from the address's own street that leads toward the property
  * (one signed for trucks first), else the spot on that street nearest to it. Null when the street is not in the data.
  */
 export function pickEntry(els: OsmEl[], street: string, at: LL, gate?: LL): Access | null {
   const ways = els.filter((e) => e.type === 'way' && e.tags?.highway && (e.geometry?.length ?? 0) > 1);
-  const own = ways.filter((e) => roadNames(e.tags).some((n) => sameStreet(street, n)));
+  let own = ways.filter((e) => roadNames(e.tags).some((n) => sameStreet(street, n)));
   if (!own.length) return null;
   const to = gate ?? at;
+  const whole = withContinuation(own, ways, street);
+  const far = (list: OsmEl[]) => Math.min(...list.map((w) => footOn(w.geometry!, to).d));
+  if (whole.length > own.length && far(own) - far(whole) > CONTINUES_M) own = whole;
   let foot: (LL & { d: number; road: string }) | null = null;
   const nodes = new Map<string, string>();
   for (const w of own) {
@@ -258,7 +283,17 @@ export function pickAccess(wps: Waypoint[], street: string | undefined): Access 
   if (!w) return null;
   return { lon: w.location[0], lat: w.location[1], road: w.name ?? '' };
 }
-const ownOf = (wps: Waypoint[], street: string | undefined) => (street ? wps.find((w) => w.name && sameStreet(street, w.name)) : undefined);
+function ownOf(wps: Waypoint[], street: string | undefined): Waypoint | undefined {
+  if (!street) return undefined;
+  const own = wps.filter((w) => w.name && sameStreet(street, w.name));
+  if (!own.length) return undefined;
+  const at = (w: Waypoint) => ({ lat: w.location[1], lon: w.location[0] });
+  // the same road under another kind of name (see CONTINUES_M): one of its pieces must come up to the street itself
+  // (the router gives the nearest spot of every piece, not its end, so the two are some meters apart)
+  const other = wps.filter((w) => w.name && sameNameOtherType(street, w.name));
+  const near = other[0];
+  return near && own[0].distance - near.distance > CONTINUES_M && other.some((o) => o.name === near.name && own.some((w) => meters(at(o), at(w)) < 60)) ? near : own[0];
+}
 
 async function nearestRoads(p: LL, signal?: AbortSignal): Promise<Waypoint[] | null> {
   const r = await fetch(`https://router.project-osrm.org/nearest/v1/driving/${p.lon.toFixed(6)},${p.lat.toFixed(6)}?number=${NEAREST_ROADS}`, { signal: timeoutSignal(signal, 5000) });

@@ -561,6 +561,9 @@ button.bkCopy.done,button.bkCopy.done:hover{background:var(--good);border-color:
 .maplibregl-ctrl-attrib a,.maplibregl-ctrl-attrib-inner{color:var(--text2)!important}
 .maplibregl-ctrl-attrib-button{filter:invert(1);min-height:24px;background-color:transparent!important}
 .maplibregl-ctrl-attrib.maplibregl-compact{background:var(--panel)!important;min-height:24px}
+/* the credits must be readable whole: beside the side panel, not under it */
+.shell.wide .maplibregl-ctrl-attrib{max-width:calc(100vw - var(--panelW) - 64px)}
+.maplibregl-ctrl-attrib-inner a{text-decoration:underline}
 .maplibregl-ctrl-scale{background:rgba(18,18,20,.8)!important;color:var(--text2)!important;border-color:var(--text2)!important}
 .shell.wide .maplibregl-ctrl-bottom-left{left:var(--panelW)}
 .shell.wide.panelClosed .maplibregl-ctrl-bottom-left{left:0}
