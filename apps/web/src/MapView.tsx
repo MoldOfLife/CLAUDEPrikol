@@ -17,6 +17,7 @@ import { meters } from './precise';
 import { addSatellite, applyMapMode, LABELS_FROM, SCHEME_MAX_ZOOM, tweakStyle } from './mapStyle';
 import { hasWebGL, type MapLayer } from './satellite';
 import { MAP_MARKERS, PLACES_FROM_ZOOM, validMarkers } from './mapMarkers';
+import { isPretrip } from './team';
 import { Icon, iconSvg } from './icons';
 import { bearing, reducedMotion, TRUCK_TOP_SVG, turnToward } from './truck';
 import { flash, setStart, setStopPlace, trip, useTrip } from './trip';
@@ -525,7 +526,7 @@ export function MapView() {
         g.tip(m, () => html`<b>${tRef.current.rushSeg(x.traffic!)}</b><br>${formatTimeInTz(x.startMs, tz, locale)}–${formatTimeInTz(x.endMs, tz, locale)} ${formatDayInTz(x.startMs, tz, locale)}`, 26);
       }
       for (const s of plan.segments) {
-        if (s.type === 'drive' || s.type === 'work') continue;
+        if (s.type === 'drive' || s.type === 'work' || isPretrip(s)) continue; // the pre-trip is where the truck stands
         const rest = s.type === 'reset' || s.type === 'restart';
         const m = g.add(el(html`<div class="seg-pin ${s.type}">${trusted(iconSvg(rest ? 'bed' : 'coffee'))}${rest ? html`<b>${s.type === 'reset' ? 10 : 34}${tRef.current.h}</b>` : ''}</div>`), pointAtMiles(route, cum, s.milesFromStart), { z: rest ? 5 : 2 });
         g.tip(m, () => html`<b>${tRef.current.seg[s.type]}</b><br>${formatTimeInTz(s.startMs, tz, locale)} ${formatDayInTz(s.startMs, tz, locale)} · ${Math.round(s.milesFromStart)} mi`, 16);

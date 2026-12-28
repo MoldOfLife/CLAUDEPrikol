@@ -3,6 +3,7 @@ import { apptTimes, type Appt, type Where } from './apptTime';
 import type { ApptCheck } from './apptCheck';
 import type { RouteStop } from './share';
 import type { LoadInfo } from './trip';
+import { isPretrip } from './team';
 
 /**
  * What Gemini gets about the trip when the dispatcher asks about the load: plain English lines made from the
@@ -52,7 +53,7 @@ export function planLines(r: EtaResult, tz: string, near?: (mile: number) => str
       return `${at}: ${SEG.drive} ${formatHHMM(s.minutes)}, ${Math.round(s.miles)} mi (mile ${Math.round(s.milesFromStart)} → ${Math.round(s.milesFromStart + s.miles)})${rush}`;
     }
     const place = near?.(s.milesFromStart);
-    return `${at}: ${SEG[s.type]} ${formatHHMM(s.minutes)} at mile ${Math.round(s.milesFromStart)}${place ? ` (${place})` : ''}, ${Math.round(s.milesToGo)} mi to go`;
+    return `${at}: ${isPretrip(s) ? 'Pre-trip inspection (on duty)' : SEG[s.type]} ${formatHHMM(s.minutes)} at mile ${Math.round(s.milesFromStart)}${place ? ` (${place})` : ''}, ${Math.round(s.milesToGo)} mi to go`;
   });
 }
 

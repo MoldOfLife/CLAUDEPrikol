@@ -17,6 +17,8 @@ export interface SavedEta {
   cycle: string;
   totalMin: number;
   drivingMin: number;
+  /** two drivers took turns: no long rests were counted */
+  team?: boolean;
 }
 
 const KEY = 'hos-eta.saved.v1';

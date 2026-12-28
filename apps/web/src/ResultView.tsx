@@ -9,6 +9,7 @@ import { BRAND_TAG } from './stopsData';
 import { reducedMotion, TruckSide } from './truck';
 import { focusOn, trip, useTrip } from './trip';
 import { worstLate, type ApptCheck } from './apptCheck';
+import { isPretrip } from './team';
 import { apptText, whereOf } from './RoutePanel';
 import { cityState } from './PlaceInput';
 
@@ -30,8 +31,8 @@ export function verdictOf(r: EtaResult, resting: boolean, deadlineMs: number | n
 }
 
 /** Result, in this order: the answer in words, the ETA, one line of facts, two actions, then the closed details. */
-export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, checks }: {
-  r: EtaResult; tzIana: string; resting: boolean; updating: boolean; onBroker: () => void; onCopy: () => void;
+export function ResultView({ r, tzIana, team, resting, updating, onBroker, onCopy, checks }: {
+  r: EtaResult; tzIana: string; /** two drivers: their hours were not checked, so nothing is said about them */ team: boolean; resting: boolean; updating: boolean; onBroker: () => void; onCopy: () => void;
   /** every stop with a dated appointment, checked against its arrival */
   checks: ApptCheck[];
 }) {
@@ -41,7 +42,7 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, che
   const restH = `${restart ? 34 : 10} ${t.h}`;
   const words = lateMin !== null
     ? (lateMin > 0 ? t.lateBy(fmtDuration(lateMin, t)) : t.onTime)
-    : later.length ? t.needRest(restH) : finishing ? t.finishingRestShort : t.hoursEnough;
+    : later.length ? t.needRest(restH) : finishing ? t.finishingRestShort : team ? t.teamOk : t.hoursEnough;
   const wx = useTrip((s) => s.wx);
   const along = useTrip((s) => s.along.list);
   const hasRoute = useTrip((s) => !!s.routes[s.sel]);
@@ -58,7 +59,7 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, che
     <section className={`result ${updating ? 'updating' : ''}`} aria-labelledby="h-eta">
       <h2 id="h-eta" className="visually-hidden">{t.resultTitle}</h2>
       <div className={`verdict big ${bad ? 'bad' : 'good'}`} role="status">
-        <Icon name={bad ? (lateMin ? 'clock' : 'bed') : 'check'} />{words}
+        <Icon name={bad ? (lateMin ? 'clock' : 'bed') : team && lateMin === null ? 'team' : 'check'} />{words}
         {updating && <span className="upd"><span className="spin" aria-hidden="true" />{t.updating}</span>}
       </div>
       <div className="etaBig num" aria-live="polite" aria-atomic="true">
@@ -137,7 +138,7 @@ export function ResultView({ r, tzIana, resting, updating, onBroker, onCopy, che
             <li key={i} className={s.type}>
               <div className="t num">{formatTimeInTz(s.startMs, tzIana, locale)}<small>{formatDayInTz(s.startMs, tzIana, locale)}</small></div>
               <div className="d">
-                <b>{s.type === 'reset' || s.type === 'restart' ? <Icon name="bed" /> : s.type === 'stop' ? <Icon name="coffee" /> : s.type === 'work' ? <Icon name="pickup" /> : <Icon name="wheel" />}{t.seg[s.type]}</b> · <span className="num">{formatHHMM(s.minutes)}</span>
+                <b>{s.type === 'reset' || s.type === 'restart' ? <Icon name="bed" /> : s.type === 'stop' ? <Icon name="coffee" /> : s.type === 'work' ? <Icon name="pickup" /> : <Icon name="wheel" />}{isPretrip(s) ? t.segPretrip : t.seg[s.type]}</b> · <span className="num">{formatHHMM(s.minutes)}</span>
                 {s.type === 'drive'
                   ? <span className="num">{t.segDrive(Math.round(s.miles), Math.round(s.milesFromStart), Math.round(s.milesFromStart + s.miles))}{s.traffic && <em className="segRush"> · {t.rushSeg(s.traffic)}</em>}</span>
                   : <span className="num">{t.segAt(Math.round(s.milesFromStart), Math.round(s.milesToGo))}</span>}
