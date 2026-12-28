@@ -12,6 +12,7 @@ const Importer = lazy(() => import('./Importer').then((m) => ({ default: m.Impor
 const MapView = lazy(() => import('./MapView').then((m) => ({ default: m.MapView })));
 import { BrokerSheet } from './Broker';
 import { RestPicker, StatusPicker, type DriverStatus } from './DriverStatus';
+import { EldPaste, type EldGap, type EldHours, type EldInput, type EldKept } from './EldPaste';
 import { clampRest } from './restValue';
 import { cumulative, pointAtMiles, TRUCK_MPH } from './geo';
 import { loadTowns, nearestTown, truckLocation } from './nearCity';
@@ -34,12 +35,12 @@ import { clearRoute, currentMiles, trip, useTrip } from './trip';
 import type { ImportInput } from './Importer';
 import type { LoadInfo } from './trip';
 import type { RouteStop } from './share';
-import { isField, pasteAction } from './import/paste';
+import { isField, pasteAction, pictureFor } from './import/paste';
 import { go, onPage } from './page';
 import { useTripEffects } from './tripEffects';
 import { signOut, takeAuthResult, useAccount } from './account';
 
-type FieldKey = 'miles' | 'drive' | 'cycle' | 'speed';
+type FieldKey = 'miles' | 'drive' | 'shift' | 'cycle' | 'speed';
 type View = 'trip' | 'saved' | 'settings';
 type Snap = 'peek' | 'half' | 'full';
 
@@ -48,7 +49,7 @@ const ls = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
-interface Calc { r: EtaResult; resting: boolean; snap: { miles: number; drive: string; cycle: string; mode: Mode } }
+interface Calc { r: EtaResult; resting: boolean; snap: { miles: number; drive: string; shift: string; cycle: string; mode: Mode } }
 
 export function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -97,7 +98,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }, []);
 
   // ---- inputs ----
-  const [vals, setVals] = useState<Record<FieldKey, string>>({ miles: '', drive: '', cycle: '', speed: '' });
+  const [vals, setVals] = useState<Record<FieldKey, string>>({ miles: '', drive: '', shift: '', cycle: '', speed: '' });
   const set = (k: FieldKey, v: string) => setVals((p) => ({ ...p, [k]: v }));
   const [mode, setMode] = useState<Mode>('normal');
   const [stopEvery, setStopEvery] = useState(String(NORMAL_STOPS.everyDriveMin / 60));
@@ -113,6 +114,41 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [restRaw, setRestMin] = useState(0);
   // what the slider shows is what is calculated: 20 h off duty is at most 10 h in the sleeper
   const restMin = status === 'drive' ? restRaw : clampRest(status, restRaw);
+
+  // ---- hours from an ELD screenshot (see EldPaste) ----
+  const [eldIn, setEldIn] = useState<EldInput | null>(null);
+  const [eldBusy, setEldBusy] = useState(false);
+  const [shiftOn, setShiftOn] = useState(false); // the Shift field is on screen while a screenshot gave it
+  // what the last screenshot did not show: an empty field then means "not known", never "0:00" or "70:00"
+  const [eldGap, setEldGap] = useState<EldGap>({});
+  const eldKept = useRef<EldKept | null>(null);
+  const eldUndo = useRef<(() => void) | null>(null);
+  const calcAfterEld = useRef(false);
+  const openEld = (x: { file?: File; text?: string }) => {
+    setEldBusy(true); setEldIn((p) => ({ n: (p?.n ?? 0) + 1, ...x }));
+    // the picture can be pasted from anywhere on the page: its step comes into view, with the fields it fills in
+    window.setTimeout(() => {
+      const body = bodyRef.current, el = body?.querySelector('.eld');
+      if (body && el) body.scrollTo({ top: body.scrollTop + el.getBoundingClientRect().top - body.getBoundingClientRect().top - 52, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    }, 60);
+  };
+  function fillHours(h: EldHours) {
+    const prev = { drive: vals.drive, shift: vals.shift, cycle: vals.cycle }, prevStatus = status, prevRest = restRaw, prevGap = eldGap, prevShift = shiftOn;
+    eldUndo.current = () => { setVals((p) => ({ ...p, ...prev })); setStatus(prevStatus); setRestMin(prevRest); setEldGap(prevGap); setShiftOn(prevShift); };
+    const text = (m: number | null) => (m === null ? '' : formatHHMM(m));
+    // the picture is about one driver: what it does not show must not stay from the one before
+    setVals((p) => ({ ...p, drive: text(h.drive), shift: text(h.shift), cycle: text(h.cycle) }));
+    setEldGap({ drive: h.drive === null, cycle: h.cycle === null, status: !h.status, rest: h.rest === null });
+    setShiftOn(h.shift !== null);
+    if (h.status) { setStatus(h.status); if (h.status !== 'drive') setRestMin(h.rest ?? 0); }
+  }
+  const pickRest = (m: number) => { setRestMin(m); setEldGap((g) => (g.rest ? { ...g, rest: false } : g)); };
+  /** Calculate was pressed while the hours were still being read: it goes on by itself, unless something needs a look first. */
+  function eldSettled(ok: boolean) {
+    setEldBusy(false);
+    if (calcAfterEld.current && ok) window.setTimeout(() => keyRef.current('calculate'), 0);
+    calcAfterEld.current = false;
+  }
 
   // ---- route (miles, work stops, rush-hour zones come from it) ----
   const route = useTrip((s) => s.routes[s.sel] ?? null);
@@ -138,16 +174,18 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const parsed = useMemo(() => {
     const miles = manual ? Number(vals.miles.replace(',', '.')) : rm ? rm.miles : NaN; // route miles stay unrounded
     const drive = vals.drive.trim() === '' ? 0 : parseHHMM(vals.drive);
+    const shift = vals.shift.trim() === '' ? undefined : parseHHMM(vals.shift);
     const cycle = vals.cycle.trim() === '' ? 70 * 60 : parseHHMM(vals.cycle);
     const speed = vals.speed.trim() === '' ? undefined : Number(vals.speed.replace(',', '.'));
     const errs: Partial<Record<FieldKey, string>> = {};
     // while the route is still being built the miles are not missing, they are on their way
     if (!(miles >= 0 && miles <= 6000) && (manual || routeState !== 'loading')) errs.miles = t.errMiles;
-    if (status === 'drive' && (drive === null || drive > 11 * 60)) errs.drive = t.errDrive;
-    if (cycle === null || cycle > 70 * 60) errs.cycle = t.errCycle;
+    if (status === 'drive' && (drive === null || drive > 11 * 60 || (eldGap.drive && vals.drive.trim() === ''))) errs.drive = t.errDrive;
+    if (status === 'drive' && (shift === null || (shift ?? 0) > 14 * 60)) errs.shift = t.errShift;
+    if (cycle === null || cycle > 70 * 60 || (eldGap.cycle && vals.cycle.trim() === '')) errs.cycle = t.errCycle;
     if (speed !== undefined && !(speed >= 20 && speed <= 80)) errs.speed = t.errSpeed;
-    return { miles, drive, cycle, speed, errs };
-  }, [vals, rm, manual, status, t, routeState]);
+    return { miles, drive, shift, cycle, speed, errs };
+  }, [vals, rm, manual, status, t, routeState, eldGap]);
 
   const [calcOn, setCalcOn] = useState(false);
   // steps 1 and 2 shrink to one line after a calculation; a tap opens them again
@@ -156,15 +194,22 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [importIn, setImportIn] = useState<ImportInput | null>(null);
   const openImport = (files?: File[], text?: string) => setImportIn((p) => ({ n: (p?.n ?? 0) + 1, files, text }));
   const [dragging, setDragging] = useState(false);
+  // is the hours step what is being filled in right now? then a pasted picture is the ELD (updated below on every render)
+  const hoursOpen = useRef(false);
+  const openPicture = useRef<(files: File[], onEldLine: boolean) => void>(() => {});
+  openPicture.current = (files, onEldLine) => { if (pictureFor(files, onEldLine, hoursOpen.current) === 'eld') openEld({ file: files[0] }); else openImport(files); };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (!onPage('calc')) return; // hidden behind the lists: the paste is theirs
       // another window is open (save, broker, settings): its fields get the paste as usual
       if (document.querySelector('.overlay:not(.imp)')) return;
+      const onEldLine = (e.target as HTMLElement | null)?.id === 'eld-line';
       const a = pasteAction(e.clipboardData, isField(e.target));
+      const copied = onEldLine && a.kind === 'none' ? e.clipboardData?.getData('text/plain').trim() : '';
+      if (copied) { e.preventDefault(); openEld({ text: copied }); return; }
       if (a.kind === 'none') return;
       e.preventDefault();
-      if (a.kind === 'files') openImport(a.files); else openImport(undefined, a.text);
+      if (a.kind === 'files') openPicture.current(a.files, onEldLine); else openImport(undefined, a.text);
     };
     const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
     let depth = 0;
@@ -175,7 +220,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       if (!hasFiles(e)) return;
       e.preventDefault(); depth = 0; setDragging(false);
       const files = Array.from(e.dataTransfer!.files);
-      if (files.length && onPage('calc')) openImport(files);
+      if (files.length && onPage('calc')) openPicture.current(files, !!(e.target as HTMLElement | null)?.closest?.('.eld'));
     };
     window.addEventListener('paste', onPaste);
     window.addEventListener('dragenter', onEnter); window.addEventListener('dragleave', onLeave);
@@ -197,10 +242,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const fromRoute = !manual && !!rm;
     const r = computeEta({
       startMs: ts, milesRemaining: parsed.miles, mode, speedMph: parsed.speed,
-      // Driving: Shift is taken as at least 3h longer than Drive (max 14h).
+      // Driving: Shift from the ELD screenshot; without it, it is taken as at least 3h longer than Drive (max 14h).
       // Sleeper / Off Duty: the engine finishes the reset under way, then starts fresh.
       clocks: status === 'drive'
-        ? { driveMin: parsed.drive!, shiftMin: Math.min(14 * 60, parsed.drive! + 180), cycleMin: parsed.cycle! }
+        ? { driveMin: parsed.drive!, shiftMin: parsed.shift ?? Math.min(14 * 60, parsed.drive! + 180), cycleMin: parsed.cycle! }
         : { driveMin: 0, shiftMin: 0, cycleMin: parsed.cycle! },
       restingMin: status === 'drive' ? undefined : restMin,
       stops: { everyDriveMin: Number(stopEvery) * 60 || undefined, durationMin: Number(stopMin) || undefined },
@@ -212,18 +257,22 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       snap: {
         miles: parsed.miles,
         drive: status === 'drive' ? vals.drive.trim() || '0:00' : `${status === 'sleeper' ? 'SB' : 'OFF'} ${Math.floor(restMin / 60)}:${String(restMin % 60).padStart(2, '0')}`,
+        shift: status === 'drive' ? vals.shift.trim() : '',
         cycle: vals.cycle.trim() || '70:00', mode,
       },
     };
   }
 
   function calculate() {
+    if (eldBusy) { calcAfterEld.current = true; say(t.eldBusy); return; }
+    // several drivers on the screenshot and none chosen: the fields still hold the hours from before
+    if (eldKept.current?.st.s === 'who') { say(t.eldWho); setFolded((f) => ({ ...f, hours: false })); return; }
     setNow(Date.now());
     setShowErrs(true);
     if (hasErrs) {
-      const first = (['miles', 'drive', 'cycle', 'speed'] as FieldKey[]).find((k) => parsed.errs[k]);
+      const first = (['miles', 'drive', 'shift', 'cycle', 'speed'] as FieldKey[]).find((k) => parsed.errs[k]);
       if (first === 'miles' || first === 'speed') { setManualOpen(true); (document.querySelector('details.params') as HTMLDetailsElement | null)?.setAttribute('open', ''); }
-      if (first === 'drive' || first === 'cycle') setFolded((f) => ({ ...f, hours: false }));
+      if (first === 'drive' || first === 'shift' || first === 'cycle') setFolded((f) => ({ ...f, hours: false }));
       window.setTimeout(() => document.getElementById(`f-${first}`)?.focus(), 30);
       return;
     }
@@ -243,7 +292,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   // after the first calculation the ETA follows every change by itself;
   // while a new route is on its way, the old ETA stays, marked "updating"
-  const updating = calcOn && routeState === 'loading';
+  const updating = calcOn && (routeState === 'loading' || eldBusy);
   useEffect(() => {
     if (!calcOn || routeState === 'loading') return;
     setCalc(compute());
@@ -291,7 +340,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       id: newId(), order: order.trim(), savedAtMs: Date.now(), etaMs: r.etaMs,
       resumeAtMs: r.resumeAtMs, needsRest: r.needsRest, needsRestart: r.needsRestart,
       mode: sn.mode, speedMph: r.speedMph, miles: sn.miles,
-      drive: sn.drive, shift: '', cycle: sn.cycle, totalMin: r.totalMin, drivingMin: r.drivingMin,
+      drive: sn.drive, shift: sn.shift, cycle: sn.cycle, totalMin: r.totalMin, drivingMin: r.drivingMin,
     };
     const next = [entry, ...saved];
     setSaved(next); persistSaved(next);
@@ -422,7 +471,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const verdict = v.lateMin !== null ? (v.lateMin > 0 ? `Late by ${durEn(v.lateMin)} (the worst stop)` : 'On time for every appointment')
       : v.later.length ? `Not enough hours: a ${rest} is needed on the way` : v.finishing ? 'The driver finishes the rest first, then has enough hours' : 'Enough hours, no rest needed on the way';
     const cycle = vals.cycle.trim() || '70:00';
-    const hours = status === 'drive' ? `The driver is driving now; drive time left ${vals.drive.trim() || '0:00'}, cycle left ${cycle}`
+    const hours = status === 'drive' ? `The driver is driving now; drive time left ${vals.drive.trim() || '0:00'}${vals.shift.trim() ? `, shift left ${vals.shift.trim()}` : ''}, cycle left ${cycle}`
       : `The driver is ${status === 'sleeper' ? 'in the sleeper berth' : 'off duty'}, resting for ${durEn(restMin)} so far; cycle left ${cycle}`;
     const st = trip.get();
     const notes = [
@@ -479,6 +528,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     set('miles', '');
     tripScroll.current = 0; if (bodyRef.current) bodyRef.current.scrollTop = 0;
     setImportIn(null); setBroker(false); setSaveSheet(false);
+    setEldIn(null); eldKept.current = null; setEldBusy(false); calcAfterEld.current = false; // the screenshot goes; the hours stay with the driver
     setOrderN((n) => n + 1); // fields and AI answers start from nothing
     setCalcOn(false); setCalc(null); setShowErrs(false); setFolded({ route: false, hours: false });
     // after the page has let go of its requests: stop what is left, forget addresses, miles and routes,
@@ -491,13 +541,15 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     say(t.tripCleared, false, true);
   }
   const routeReady = !!(start && placed.length) || manual;
-  const showHours = routeReady || calcOn || vals.drive.trim() !== '' || status !== 'drive';
+  const showHours = routeReady || calcOn || vals.drive.trim() !== '' || status !== 'drive' || eldIn !== null;
   // a route that is no longer complete opens its step again
   useEffect(() => { if (!routeReady && folded.route) setFolded((f) => ({ ...f, route: false })); }, [routeReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeStep = !routeReady ? 1 : !calc ? 2 : 3;
+  hoursOpen.current = view === 'trip' && routeReady && !folded.hours && !importIn;
+  const cycleShown = vals.cycle.trim() || (eldGap.cycle ? '—' : '70:00');
   const hoursLine = status === 'drive'
-    ? `${t.stDrive} · Drive ${vals.drive.trim() || '0:00'} · Cycle ${vals.cycle.trim() || '70:00'}`
-    : `${status === 'sleeper' ? t.stSleeper : t.stOff} · ${fmtDuration(restMin, t)} · Cycle ${vals.cycle.trim() || '70:00'}`;
+    ? `${t.stDrive} · Drive ${vals.drive.trim() || (eldGap.drive ? '—' : '0:00')}${vals.shift.trim() ? ` · Shift ${vals.shift.trim()}` : ''} · Cycle ${cycleShown}`
+    : `${status === 'sleeper' ? t.stSleeper : t.stOff} · ${fmtDuration(restMin, t)} · Cycle ${cycleShown}`;
   const routeSummary = useTrip(routeLine);
   const milesShown = manual ? vals.miles : rm ? String(Math.round(rm.miles)) : '';
 
@@ -565,15 +617,20 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {showHours && (
                 <Step n={2} title={t.step2} summary={hoursLine} folded={folded.hours} active={activeStep === 2}
                   onOpen={() => setFolded((f) => ({ ...f, hours: false }))}>
-                  <StatusPicker value={status} onChange={setStatus} />
+                  <EldPaste key={orderN} input={eldIn} kept={eldKept} gap={{ ...eldGap, drive: eldGap.drive && !vals.drive.trim(), cycle: eldGap.cycle && !vals.cycle.trim() }} now={hoursLine} statusNow={{ sleeper: t.stSleeper, off: t.stOff, drive: t.stDrive }[status]} onInput={openEld} onHours={fillHours}
+                    onPick={(k, m) => (k === 'rest' ? pickRest(m) : set(k, formatHHMM(m)))} onUndo={() => { eldUndo.current?.(); eldUndo.current = null; }}
+                    onSettled={eldSettled} onRateCon={(f) => setImportIn((p) => ({ n: (p?.n ?? 0) + 1, files: [f], notEld: true }))} />
+                  <div className="orLine" aria-hidden="true"><span>{t.eldOr}</span></div>
+                  <StatusPicker value={status} onChange={(s) => { setStatus(s); setEldGap((g) => ({ ...g, status: false })); }} />
                   {status === 'drive' ? (
-                    <div className="row2">
-                      {field('drive', t.driveLeft, '0:00', { hint: t.driveExplain })}
-                      {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleExplain })}
+                    <div className={shiftOn ? 'row3' : 'row2'}>
+                      {field('drive', t.driveLeft, '0:00', { hint: shiftOn ? '' : t.driveExplain })}
+                      {shiftOn && field('shift', t.shiftLeft, 'Drive+3')}
+                      {field('cycle', t.cycleLeft, '70:00', { hint: shiftOn ? '' : t.cycleExplain })}
                     </div>
                   ) : (
                     <>
-                      <RestPicker kind={status} minutes={restMin} onChange={setRestMin} cycleOut={parsed.cycle === 0} tz={tz.iana} now={now} />
+                      <RestPicker kind={status} minutes={restMin} onChange={pickRest} cycleOut={parsed.cycle === 0} tz={tz.iana} now={now} />
                       {field('cycle', t.cycleLeft, '70:00', { hint: t.cycleExplain })}
                     </>
                   )}
@@ -650,7 +707,8 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {keysOpen && <KeysHelp onClose={() => setKeysOpen(false)} />}
       {importIn && (
         <Suspense fallback={null}>
-          <Importer input={importIn} hasRoute={placed.length > 0} onFill={fillFromImport} onClose={() => setImportIn(null)} />
+          <Importer input={importIn} hasRoute={placed.length > 0} onFill={fillFromImport}
+            onEld={(f) => { setImportIn(null); setFolded((x) => ({ ...x, hours: false })); openEld({ file: f }); }} onClose={() => setImportIn(null)} />
         </Suspense>
       )}
       {dragging && !importIn && <div className="dropZone" aria-hidden="true"><span>{t.importDrop}</span></div>}

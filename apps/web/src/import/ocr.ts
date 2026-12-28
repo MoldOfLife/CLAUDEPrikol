@@ -61,6 +61,43 @@ export function cleanPixels(img: Gray): Gray {
   return { data: out, width: W, height: H };
 }
 
+/**
+ * Dials and frames out of a cleaned picture, so the reader does not take a ring for letters: a connected dark
+ * shape taller than any text (`maxH` pixels) that is mostly empty inside is painted white. A filled badge of
+ * a text line's height ("Sleeper" in white on blue) becomes dark letters on white. Changes `img`.
+ */
+export function dropShapes(img: Gray, maxH: number): void {
+  const { width: W, height: H, data } = img;
+  const seen = new Uint8Array(W * H), stack = new Int32Array(W * H);
+  const dark = (i: number) => !seen[i] && data[i * 4] < 215;
+  for (let s = 0; s < W * H; s++) {
+    if (!dark(s)) continue;
+    let n = 0, top = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+    // the stack doubles as the list of the shape's pixels: it is only read forward
+    stack[top++] = s; seen[s] = 1;
+    while (n < top) {
+      const i = stack[n++], x = i % W, y = (i / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && dark(i - 1)) { seen[i - 1] = 1; stack[top++] = i - 1; }
+      if (x < W - 1 && dark(i + 1)) { seen[i + 1] = 1; stack[top++] = i + 1; }
+      if (y > 0 && dark(i - W)) { seen[i - W] = 1; stack[top++] = i - W; }
+      if (y < H - 1 && dark(i + W)) { seen[i + W] = 1; stack[top++] = i + W; }
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, full = top / (w * h);
+    if (h > maxH && full <= 0.4) {
+      for (let k = 0; k < top; k++) { const j = stack[k] * 4; data[j] = data[j + 1] = data[j + 2] = 255; }
+    } else if (h <= maxH && h > maxH * 0.25 && w > h * 1.6 && full > 0.55) {
+      // between the badge's own left and right edge in every row, so its round corners stay white
+      for (let y = y0; y <= y1; y++) {
+        let a = x0, b = x1;
+        while (a < b && data[(y * W + a) * 4] >= 215) a++;
+        while (b > a && data[(y * W + b) * 4] >= 215) b--;
+        for (let x = a; x <= b; x++) { const j = (y * W + x) * 4, v = data[j] >= 215 ? 0 : 255; data[j] = data[j + 1] = data[j + 2] = v; seen[y * W + x] = 1; }
+      }
+    }
+  }
+}
+
 /** How much to scale a picture so text is big enough for the reader (small screenshots) but not huge. */
 export function scaleFor(w: number, h: number): number {
   const long = Math.max(w, h);
@@ -70,7 +107,7 @@ export function scaleFor(w: number, h: number): number {
 }
 
 /** Browser: draw, scale and clean a picture into a canvas. */
-export async function preparedCanvas(src: Blob | HTMLCanvasElement): Promise<HTMLCanvasElement> {
+export async function preparedCanvas(src: Blob | HTMLCanvasElement, dials = false): Promise<HTMLCanvasElement> {
   const bmp = src instanceof Blob ? await createImageBitmap(src, { imageOrientation: 'from-image' }) : src;
   const k = scaleFor(bmp.width, bmp.height);
   const c = document.createElement('canvas');
@@ -81,6 +118,7 @@ export async function preparedCanvas(src: Blob | HTMLCanvasElement): Promise<HTM
   if ('close' in bmp) bmp.close();
   const img = ctx.getImageData(0, 0, c.width, c.height);
   const clean = cleanPixels({ data: img.data, width: c.width, height: c.height });
+  if (dials) dropShapes(clean, 50 * k); // text on a screen is lower than 50 pixels
   img.data.set(clean.data);
   ctx.putImageData(img, 0, 0);
   return c;
@@ -111,6 +149,18 @@ export async function readOnce(worker: Worker, image: ImageLike, page: number, t
   }
   lines.sort((a, b) => a.y - b.y || a.x - b.x);
   return { lines, conf: n ? confSum / n / 100 : 0, words: n, turn, good };
+}
+
+/**
+ * The words of a small screen capture with their boxes (pixels of the canvas), for the ELD clocks: no turning,
+ * and "sparse text" mode, because numbers in dials and tables stand alone and not in paragraphs.
+ */
+export async function readWords(worker: Worker, image: ImageLike): Promise<{ text: string; x: number; y: number; w: number; h: number }[]> {
+  await worker.setParameters({ tessedit_pageseg_mode: '11' as import('tesseract.js').PSM });
+  const { data } = await worker.recognize(image, {}, { blocks: true, text: false });
+  return (data.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)))
+    .filter((w) => w.text.trim())
+    .map((w) => ({ text: w.text.trim(), x: w.bbox.x0, y: w.bbox.y0, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 }));
 }
 
 /**

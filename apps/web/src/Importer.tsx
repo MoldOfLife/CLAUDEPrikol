@@ -8,6 +8,7 @@ import { useI18n } from './i18n';
 import { blankStop, doubtful, formFrom, routeFrom, type Field, type Form, type FormStop } from './import/fill';
 import { newStopId, type RouteStop } from './share';
 import type { LoadInfo } from './trip';
+import { looksLikeEld } from './import/eld';
 import { lowerForOcr, parseRateCon, type Spot } from './import/rateCon';
 import { readFiles, readText, ReadError, release, type ReadCode, type ReadResult } from './import/read';
 import { isTouch } from './RoutePanel';
@@ -17,7 +18,7 @@ import { loadAccount } from './account';
 import { useClosing } from './motion';
 import type { LoadDoc } from './loadDoc';
 
-export interface ImportInput { n: number; files?: File[]; text?: string }
+export interface ImportInput { n: number; files?: File[]; text?: string; /** the user said it is a rate confirmation, not the driver's hours */ notEld?: boolean }
 
 type Ai = { s: 'hidden' } | { s: 'signin' } | { s: 'ready'; left: number } | { s: 'busy' } | { s: 'done'; left: number } | { s: 'error'; code: AiCode; left?: number };
 /** One question and its answer; quotes carry their place in the document when it was found there. */
@@ -25,8 +26,8 @@ type Asked = { id: number; q: string; s: 'busy' } | { id: number; q: string; s: 
   | { id: number; q: string; s: 'done'; found: boolean; answer: string; quotes: { text: string; page: number; spot: Spot | null }[] };
 type Stage = { s: 'pick' } | { s: 'reading'; share: number; ocr: boolean } | { s: 'error'; code: ReadCode } | { s: 'review' };
 
-export function Importer({ input, hasRoute, onFill, onClose }: {
-  input: ImportInput; hasRoute: boolean; onFill: (r: { stops: RouteStop[]; load: LoadInfo; doc: LoadDoc | null }) => void; onClose: () => void;
+export function Importer({ input, hasRoute, onFill, onEld, onClose }: {
+  input: ImportInput; hasRoute: boolean; onFill: (r: { stops: RouteStop[]; load: LoadInfo; doc: LoadDoc | null }) => void; /** the picture turned out to be the driver's hours */ onEld: (file: File) => void; onClose: () => void;
 }) {
   const { t, lang } = useI18n();
   const [stage, setStage] = useState<Stage>({ s: 'pick' });
@@ -74,6 +75,7 @@ export function Importer({ input, hasRoute, onFill, onClose }: {
       srcRef.current = { files, text };
       setDoc(r);
       const rc = parseRateCon(r.lines);
+      if (!input.notEld && r.ocr && files?.length === 1 && r.kinds[0] === 'image' && !rc.stops.length && looksLikeEld(r.lines.map((l) => l.text).join('\n'))) { onEld(files[0]); return; }
       setForm(formFrom(r.ocr ? lowerForOcr(rc, r.lines) : rc));
       setStage({ s: 'review' });
     } catch (e) {

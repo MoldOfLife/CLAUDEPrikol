@@ -254,6 +254,42 @@ select{appearance:none;-webkit-appearance:none;padding-right:28px;background-ima
 .rpStatus.wait{background:var(--badBg);color:var(--badText)}
 .rpStatus.ready{background:var(--goodBg);color:var(--good)}
 
+/* ---- ELD screenshot: one line to paste into, above the manual fields ---- */
+.eld{display:flex;flex-direction:column;gap:8px}
+.eldLine{display:flex;align-items:center;gap:8px;min-height:56px;padding:5px 6px 5px 12px;border:1.5px dashed var(--border2);border-radius:var(--r2);background:var(--field);transition:border-color var(--dur1),background var(--dur1)}
+.eldLine>.ic{flex:none;color:var(--accent)}
+.eldLine:hover{border-color:var(--text3)}
+.eldLine:focus-within{border-color:var(--accent);border-style:solid;background:var(--field2)}
+.eldLine input{flex:1;border:0;background:transparent;padding:0;font-size:15px;font-weight:600;text-overflow:ellipsis;caret-color:var(--accent)}
+.eldLine input:focus-visible{outline:none}
+.eldLine input::placeholder{color:var(--text);opacity:1}
+.eldLine button{flex:none;min-height:40px;padding:0 14px;font-size:14px;border-radius:9px}
+.eldHint{margin:0;font-size:12.5px;line-height:1.4;color:var(--text3)}
+.eldPic{padding:4px;min-height:0;border-radius:var(--r2);background:var(--field);overflow:hidden;display:block;width:100%;cursor:zoom-in}
+.eldPic img{display:block;max-width:100%;max-height:130px;margin:0 auto;border-radius:var(--r1)}
+.eldSay{display:flex;flex-direction:column;gap:8px}
+.eldSay:empty{display:none}
+.eldRow{display:flex;align-items:flex-start;gap:8px;font-size:13.5px;color:var(--text2)}
+.eldRow .ic{width:16px;height:16px;margin-top:1px;flex:none}
+.eldRow .spin{margin-top:1px}
+.eldRow>span{flex:1;min-width:0}
+.eldRow b{display:block;color:var(--text);font-weight:650}
+.eldRow small{display:block;font-size:12.5px;color:var(--text2);margin-top:2px}
+.eldRow .linkBtn{flex:none}
+.eldRow.good .ic{color:var(--good)}
+.eldRow.bad{color:var(--badText)}
+.eldAsk{display:flex;flex-direction:column;gap:8px;font-size:13.5px;border-left:2px solid var(--accent);padding:2px 0 2px 10px}
+.eldPick{display:flex;align-items:center;gap:10px}
+.eldPick b{min-width:52px}
+.eldAsk .chips button{min-height:36px}
+.orLine{display:flex;align-items:center;gap:10px;color:var(--text3);font-size:12px;margin:2px 0}
+.orLine::before,.orLine::after{content:"";flex:1;height:1px;background:var(--border)}
+.row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dialog.eldBig{max-width:min(1100px,94vw)}
+.eldBigPic{overflow:auto;border-radius:var(--r1)}
+.eldBigPic img{display:block;max-width:none;margin:0 auto}
+@media (max-width:640px){.eldBigPic img{max-width:100%}}
+
 /* ---- parameters (one folded line) ---- */
 details.params{gap:0}
 details.params>summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:var(--tap);cursor:pointer;border-radius:var(--r1)}
