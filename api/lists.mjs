@@ -1,7 +1,7 @@
 /**
  * /api/lists: the after-hours team's shared lists (what is left for the next shift).
  *
- * Gate: POST only → our own page only → JSON only → signed in with an allowed e-mail → limits → size → known action.
+ * Gate: the door (see _lib/door.mjs: POST, our own page, JSON, signed in with an allowed e-mail) → limits → size → known action.
  * Everybody signed in reads and edits every list, unless the one who started it chose the people: for the rest such a
  * list does not exist. Hidden text is cut out HERE, before the answer: it never reaches
  * the browser of someone who may not see it. E-mails stay on the server: the page only gets short ids of people.
@@ -14,34 +14,20 @@
  * Settings: LISTS_ADMIN; TEAM_NAMES="sveat=mail, olga=mail, …"; the database (see liststore); GEMINI_API_KEY for "subjects".
  */
 import { createHash } from 'node:crypto';
-import { authConfig, sameOrigin, sendJson, sessionEmail } from './_lib/auth.mjs';
+import { sendJson } from './_lib/auth.mjs';
 import { readJson } from './_lib/body.mjs';
+import { door, TEAM } from './_lib/door.mjs';
 import { clientKey, makeLimiter } from './census.mjs';
 import { geminiSubjects, GeminiError } from './_lib/gemini.mjs';
 import { applyOps, checkOps, byHand, checkWho, MAX_BLOCKS, needsAi, okId, openText, seesList, textOf, viewFor, WEEK_MS } from './_lib/listcore.mjs';
 import { memoryStore, redisStore, storeEnv } from './_lib/liststore.mjs';
 
-export const TEAM = ['sveat', 'olga', 'damian', 'danu', 'augustin', 'ion', 'boris', 'timur'];
+export { personOf, TEAM } from './_lib/door.mjs';
 export const MAX_BODY = 600_000;
 const MAX_LIST = 400_000;
 export const LIMITS = { perUserMinute: 240, perIpMinute: 900, aiUserMinute: 10, aiUserDay: 150 };
 
 const hash = (/** @type {string} */ s) => createHash('sha256').update(s).digest('base64url').slice(0, 12);
-const short = (/** @type {string} */ email) => `x:${email.split('@')[0].replace(/[^\w.+-]/g, '').slice(0, 30)}`;
-
-/**
- * Who is who: TEAM_NAMES="sveat=a@b.com, olga=c@d.com". Someone not in it is shown by the start of the e-mail.
- * Two allowed e-mails may begin the same (ann@one.com, ann@two.com): each then gets an ending of its own,
- * otherwise they would be one person here and read each other's private lists.
- */
-export function personOf(/** @type {string} */ email, names = '', allowed = /** @type {Iterable<string>} */ ([])) {
-  for (const p of names.split(/[,;\n]+/)) {
-    const [id, mail] = p.split('=').map((x) => x.trim().toLowerCase());
-    if (mail === email && TEAM.includes(id)) return id;
-  }
-  const id = short(email);
-  return [...allowed].some((e) => e !== email && short(e) === id) ? `${id}:${hash(email).slice(0, 6)}` : id;
-}
 
 export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetch, store = /** @type {any} */ (null)) {
   const ipMinute = makeLimiter(LIMITS.perIpMinute, 60_000), userMinute = makeLimiter(LIMITS.perUserMinute, 60_000);
@@ -59,21 +45,11 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
   const mine = (/** @type {any} */ l, /** @type {string} */ me, /** @type {number} */ now, /** @type {boolean} */ all) => l.at + WEEK_MS > now && seesList(l, me, all);
 
   return async function handler(/** @type {any} */ req, /** @type {any} */ res, now = Date.now()) {
-    const cfg = authConfig(env);
-    // only the dev server on this computer sets LISTS_LOCAL (vite.config.ts): there is no sign-in there, the page says who it is
-    const local = env.LISTS_LOCAL === '1' && !env.VERCEL && !cfg.ready;
-    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return sendJson(res, 405, { error: 'method' }); }
-    if (!local && !cfg.ready) return sendJson(res, 503, { error: 'auth-off' });
-    if (local ? req.headers?.['sec-fetch-site'] !== 'same-origin' : (!sameOrigin(req, cfg.origin) || (!req.headers?.['sec-fetch-site'] && !req.headers?.origin))) {
-      return sendJson(res, 403, { error: 'origin' });
-    }
-    if (!String(req.headers?.['content-type'] ?? '').startsWith('application/json')) return sendJson(res, 415, { error: 'type' });
-    const email = local ? null : sessionEmail(req, cfg, now);
-    if (!local && !email) return sendJson(res, 401, { error: 'signin' });
-    const asked = String(req.headers?.['x-local-person'] ?? '');
-    const me = email ? personOf(email, String(env.TEAM_NAMES ?? ''), cfg.allowed) : TEAM.includes(asked) ? asked : TEAM[3];
+    const at = door(req, res, env, now);
+    if (!at) return;
+    const { me, local, adm, all } = at;
     if (!ipMinute(clientKey(req), now) || !userMinute(me, now)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate' }); }
-    const s = db(cfg.secret, local);
+    const s = db(at.secret, local);
     if (!s) return sendJson(res, 503, { error: 'store-off' });
 
     let body;
@@ -82,7 +58,6 @@ export function makeLists(/** @type {any} */ env = process.env, fetchImpl = fetc
       return sendJson(res, big ? 413 : 400, { error: big ? 'size' : 'input' });
     }
     const a = body?.a;
-    const admin = String(env.LISTS_ADMIN ?? '').trim().toLowerCase(), adm = TEAM.includes(admin), all = adm && me === admin;
     const who = { me, team: TEAM, local, adm };
     const shown = (/** @type {any} */ l) => ({ id: l.id, at: l.at, by: l.by, w: l.w ? l.w.split(',') : [], rev: l.rev, blocks: viewFor(l.blocks, me, all).map(({ mh: _mh, ...b }) => b) });
 
