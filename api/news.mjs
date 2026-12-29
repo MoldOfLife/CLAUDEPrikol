@@ -64,10 +64,10 @@ export function makeNews(/** @type {any} */ env = process.env, fetchImpl = fetch
     const get = req.method === 'GET';
     const at = door(req, res, env, now, get ? 'GET' : 'POST');
     if (!at) return;
-    const { me, local, all: edit } = at;
+    const { me, local, adm, all: edit } = at;
     if (!ipMinute(clientKey(req), now) || !userMinute(me, now)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate' }); }
     const s = db(at.secret, local);
-    if (!s) return sendJson(res, 503, { error: 'store-off' });
+    if (!s) return sendJson(res, 503, { error: 'store-off', edit });
 
     let a = 'pic';
     try {
@@ -89,7 +89,7 @@ export function makeNews(/** @type {any} */ env = process.env, fetchImpl = fetch
         return sendJson(res, big ? 413 : 400, { error: big ? 'size' : 'input' });
       }
       a = body?.a;
-      const who = { edit, ...(local ? { me, team: TEAM } : {}) };
+      const who = { edit, adm, ...(local ? { me, team: TEAM } : {}) };
       if (a === 'feed') {
         if (typeof body.rev === 'string' && body.rev === await s.rev()) return sendJson(res, 200, { ...who, same: true });
         return sendJson(res, 200, { ...who, ...await s.all() });
@@ -124,7 +124,7 @@ export function makeNews(/** @type {any} */ env = process.env, fetchImpl = fetch
       return sendJson(res, 200, { ...who, id, ...await s.set(id, a === 'del' && !own ? { gone: 1 } : null, [], was) });
     } catch {
       console.warn(`[news] ${['feed', 'save', 'del', 'reset', 'pic'].includes(a) ? a : '?'} failed: store`); // no text, no names
-      return sendJson(res, 502, { error: 'store' });
+      return sendJson(res, 502, { error: 'store', edit }); // the editor is told why nothing can be changed
     }
   };
 }

@@ -3,10 +3,10 @@
  * the right method → our own page only → JSON only → signed in with an allowed e-mail. And who is who behind it.
  * E-mails stay here: everything after the door, and the page, only gets short ids of people.
  *
- * One person may be the admin of the site (LISTS_ADMIN, an id from TEAM_NAMES): reads hidden text and all lists and
- * edits the posts of the feed "Что нового". Nobody is told who it is.
+ * One person is the admin of the site: reads hidden text and all lists and edits the posts of the feed "Что нового".
+ * Nobody is told who it is.
  */
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { authConfig, sameOrigin, sendJson, sessionEmail } from './auth.mjs';
 
 export const TEAM = ['sveat', 'olga', 'damian', 'danu', 'augustin', 'ion', 'boris', 'timur'];
@@ -29,6 +29,27 @@ export function personOf(/** @type {string} */ email, names = '', allowed = /** 
 }
 
 /**
+ * The admin is found without any setting: it is the allowed e-mail that gives one of these marks with a key of the site itself.
+ * Without the keys a mark says nothing, not even to someone who tries the e-mails of the whole team. Two keys, so that the
+ * site does not lose its admin when one of them is replaced.
+ */
+const MARKS = { GOOGLE_CLIENT_SECRET: 'UGOTE_zVvuTrxK0GbtDxldx0Jt3drxzJKB4kO56ar0w', GEMINI_API_KEY: 'kfap3NH-_2YKLpLr3s1S8lKjnnUN_SZ22TWzDuAWFqM' };
+export const markOf = (/** @type {string} */ key, /** @type {string} */ email) => createHmac('sha256', key).update(`hos-eta admin ${email}`).digest('base64url');
+
+/** The id of the admin, '' = the site has none. LISTS_ADMIN (an id from TEAM_NAMES or a whole e-mail) goes before the marks. */
+export function adminOf(/** @type {any} */ env, /** @type {Iterable<string>} */ allowed, /** @type {Record<string, string>} */ marks = MARKS) {
+  const all = [...allowed], id = (/** @type {string} */ e) => personOf(e, String(env.TEAM_NAMES ?? ''), all);
+  const set = String(env.LISTS_ADMIN ?? '').trim().toLowerCase();
+  if (all.includes(set)) return id(set);
+  if (TEAM.includes(set) && (!all.length || all.some((e) => id(e) === set))) return set;
+  for (const [name, mark] of Object.entries(marks)) {
+    const key = String(env[name] ?? ''), who = key.length >= 20 ? all.find((e) => markOf(key, e) === mark) : undefined;
+    if (who) return id(who);
+  }
+  return '';
+}
+
+/**
  * `adm`: the site has an admin; `all`: it is the one who asks.
  * @returns {{ secret: string, local: boolean, me: string, adm: boolean, all: boolean } | null} null = shut, the answer is already sent
  */
@@ -46,6 +67,6 @@ export function door(/** @type {any} */ req, /** @type {any} */ res, /** @type {
   if (!local && !email) return shut(401, 'signin');
   const asked = String(req.headers?.['x-local-person'] ?? '');
   const me = email ? personOf(email, String(env.TEAM_NAMES ?? ''), cfg.allowed) : TEAM.includes(asked) ? asked : TEAM[3];
-  const admin = String(env.LISTS_ADMIN ?? '').trim().toLowerCase(), adm = TEAM.includes(admin);
-  return { secret: cfg.secret, local, me, adm, all: adm && me === admin };
+  const admin = adminOf(env, cfg.allowed);
+  return { secret: cfg.secret, local, me, adm: !!admin, all: !!admin && me === admin };
 }

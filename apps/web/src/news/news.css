@@ -47,6 +47,7 @@
 .nwPics.n3 a:first-child img{aspect-ratio:16/9}
 .nwPics a:hover img{opacity:.88}
 .nwBy{font-size:12px;line-height:1.35;color:var(--text3)}
+.nwOff{margin:0;padding:12px 20px;border-bottom:1px solid var(--border);font-size:14px;line-height:1.4;color:var(--text2)}
 .nwEnd{margin:0;padding:26px 20px 34px;text-align:center;font-size:14px;color:var(--text3)}
 
 /* ---- for the one who edits: a row for a new post, a pencil on every post, the form in the place of its text ---- */
@@ -109,7 +110,7 @@
   .nwNew{position:relative;top:0;right:0;align-self:center;min-width:24px;height:24px;margin:0 10px 0 -8px;padding:0 7px;font-size:13px;box-shadow:none}
   .nwFeed{width:100vw;border-left:0;animation-name:sheetUp}
   .nwOver.closing .nwFeed{animation-name:sheetDown}
-  .nwPost,.nwList .nwWrite{padding-inline:16px}
+  .nwPost,.nwOff,.nwList .nwWrite{padding-inline:16px}
   .nwForm .nwBox .nwX{font-size:16px} /* smaller letters make a phone zoom in */
   .nwTop{padding-left:16px}
 }
