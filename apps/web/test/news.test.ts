@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-ignore plain JS module
 import { MAX_PIC, MAX_PICS, MAX_TEXT, MAX_TITLE, cleanPost } from '../../../api/news.mjs';
-import { pause } from '../src/news/feed';
+import { ask, nowFeed, pause } from '../src/news/feed';
 import { dayOf, dayText, levelOf, LIMITS, merge, picOf, POSTS, tidy, toSaved, unread } from '../src/news/posts';
 
 const PICS = POSTS.flatMap((p) => p.pics ?? []);
@@ -83,6 +83,22 @@ describe('the feed', () => {
     const min = 60_000;
     expect([[true, 0], [true, 5 * min], [true, 20 * min], [false, 0], [false, 5 * min]].map(([open, idle]) => pause(open as boolean, idle as number))).toEqual([2000, 10_000, min, 3000, 15_000]);
     expect(8 * 31 * 24 * 60 * min / pause(true, 60 * min)).toBeLessThan(400_000); // eight pages left open for a whole month
+  });
+  it('knows why nobody can edit: the site has no editor, or its database does not answer', async () => {
+    const real = globalThis.fetch, all = { rev: 'a', posts: {} };
+    const say = async (status: number, body: object) => {
+      globalThis.fetch = (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+      return [await ask({ a: 'feed' }).then(() => 'ok', (e) => e.code), nowFeed().edit, nowFeed().off];
+    };
+    try {
+      expect(await say(200, { ...all, edit: false, adm: false })).toEqual(['ok', false, 'nobody']);
+      expect(await say(200, { edit: false, adm: true, same: true })).toEqual(['ok', false, undefined]); // a reader is told nothing
+      expect(await say(502, { error: 'store', edit: false })).toEqual(['net', false, undefined]);
+      expect(await say(503, { error: 'store-off', edit: true })).toEqual(['net', false, 'store']);
+      expect(await say(200, { edit: true, adm: true, same: true })).toEqual(['ok', true, undefined]);
+      expect(await say(502, { error: 'store', edit: true })).toEqual(['net', true, 'store']); // the pencils stay, the text in the form too
+      expect(await say(200, { ...all, edit: true, adm: true })).toEqual(['ok', true, undefined]);
+    } finally { globalThis.fetch = real; }
   });
   it('keeps a number and a short word with the next one', () => {
     expect(tidy('Ждали около 6 секунд, и с водителем в 04:30')).toBe('Ждали около 6\u00a0секунд, и\u00a0с\u00a0водителем в\u00a004:30');

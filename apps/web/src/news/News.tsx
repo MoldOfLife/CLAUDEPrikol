@@ -13,11 +13,17 @@ import './news.css';
 type Form = typeof import('./Edit').default;
 let form: Form | null = null;
 /** The form is loaded only for the one who may edit, before the feed is opened. Until it is here there are no pencils. */
-function useForm(edit: boolean): Form | null {
-  const [, again] = useState(0);
-  useEffect(() => { if (edit && !form) void import('./Edit').then((m) => { form = m.default; again(1); }, () => undefined); }, [edit]);
-  return edit ? form : null;
+function useForm(edit: boolean): { Edit: Form | null; lost: boolean } {
+  const [lost, setLost] = useState<boolean | null>(null);
+  useEffect(() => { if (edit && !form) void import('./Edit').then((m) => { form = m.default; setLost(false); }, () => setLost(true)); }, [edit]);
+  return { Edit: edit ? form : null, lost: edit && !!lost };
 }
+/** Why there are no pencils. Said only when something is wrong with the site, never to a reader. */
+const OFF = {
+  nobody: 'Править посты пока некому: на сайте не назначен редактор.',
+  store: 'База сайта не отвечает. Посты видны, но изменить их сейчас нельзя.',
+  form: 'Форма правки не загрузилась. Обновите страницу.',
+};
 
 /**
  * The feed (#news) and its pictures (#news/lights) have their own addresses, so "back" on a phone closes the picture, then
@@ -50,7 +56,7 @@ function useLevels(): [string, () => void] {
 export function News() {
   const [hash, leave] = useLevels();
   const open = hash === NEWS || hash.startsWith(`${NEWS}/`);
-  const feed = useFeed(open), { posts } = feed, Edit = useForm(feed.edit);
+  const feed = useFeed(open), { posts } = feed, { Edit, lost } = useForm(feed.edit);
   const [seen, setSeen] = useState(loadSeen);
   const { shown, leaving } = usePresence(open ? true : null, 220);
   const ban = useRef<HTMLAnchorElement>(null);
@@ -68,7 +74,7 @@ export function News() {
         <span className="nwText"><strong>Что нового</strong><span className="nwLast"><b>{top && tidy(top.title)}</b><Icon name="chevron" /></span></span>
         {count > 0 && <span className="nwNew">{count}</span>}
       </a>
-      {shown && <Feed feed={feed} Edit={Edit} seen={seen} pic={picOf(hash, posts)} leaving={leaving} leave={leave} back={ban} />}
+      {shown && <Feed feed={feed} Edit={Edit} off={feed.off ?? (lost ? 'form' : undefined)} seen={seen} pic={picOf(hash, posts)} leaving={leaving} leave={leave} back={ban} />}
     </>
   );
 }
@@ -77,7 +83,7 @@ export function News() {
 const letters = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (n) => 'abcdefghijklmnopqrstuvwxyz234567'[n % 32]).join('');
 const NONE: Draft = { t: '', x: '' };
 
-function Feed({ feed, Edit, seen, pic, leaving, leave, back }: { feed: FeedNow; Edit: Form | null; seen: string; pic: Pic | null; leaving: boolean; leave: () => void; back: { current: HTMLElement | null } }) {
+function Feed({ feed, Edit, off, seen, pic, leaving, leave, back }: { feed: FeedNow; Edit: Form | null; off?: keyof typeof OFF; seen: string; pic: Pic | null; leaving: boolean; leave: () => void; back: { current: HTMLElement | null } }) {
   const { posts, local } = feed;
   const box = useRef<HTMLElement>(null);
   const big = usePresence(pic, 180);
@@ -126,6 +132,7 @@ function Feed({ feed, Edit, seen, pic, leaving, leave, back }: { feed: FeedNow; 
           <button className="iconBtn" onClick={leave} aria-label="Закрыть" title="Закрыть"><Icon name="close" /></button>
         </header>
         <div className="nwList">
+          {off && <p className="nwOff" role="status">{OFF[off]}</p>}
           {Edit && (forms.includes('new') && drafts.has('new')
             ? <article className="nwPost" key="new"><Face /><div className="nwBody"><p className="nwWho"><b>HOS ETA</b>новый пост</p>{place('new', null)}</div></article>
             : <button className="nwWrite" data-pen="new" onClick={() => write('new', { ...NONE, n: letters() })}><Face /><span>Новый пост</span><Icon name="plus" /></button>)}

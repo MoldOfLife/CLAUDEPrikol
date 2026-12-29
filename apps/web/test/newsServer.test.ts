@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 // @ts-ignore plain JS modules
 import { authConfig, seal } from '../../../api/_lib/auth.mjs';
 // @ts-ignore plain JS modules
+import { adminOf, markOf } from '../../../api/_lib/door.mjs';
+// @ts-ignore plain JS modules
 import { memoryNews, redisNews } from '../../../api/_lib/newsstore.mjs';
 // @ts-ignore plain JS modules
 import { cleanPost, makeNews, MAX_PIC, MAX_POSTS, MAX_TEXT, MAX_TITLE, pictureType, stamp } from '../../../api/news.mjs';
@@ -80,10 +82,35 @@ describe('/api/news: who may do what', () => {
     expect((await call(makeNews({}, fetch, memoryNews()), save, BOSS)).status).toBe(503);
     expect((await call(makeNews(ENV), { a: 'feed' }, BOSS)).error).toBe('store-off');
   });
-  it('without LISTS_ADMIN nobody writes', async () => {
-    for (const LISTS_ADMIN of ['', undefined, 'x:boss', 'boss@example.com']) {
-      const h = makeNews({ ...ENV, LISTS_ADMIN }, fetch, memoryNews());
-      expect([LISTS_ADMIN, (await call(h, { a: 'feed' }, BOSS)).edit, (await call(h, { a: 'save', id: 'new.abc123', post: post('x') }, BOSS)).status]).toEqual([LISTS_ADMIN, false, 403]);
+  it('a site without an admin says so, and nobody writes', async () => {
+    for (const LISTS_ADMIN of ['', undefined, 'x:boss', 'ion', 'gone@example.com']) {
+      const h = makeNews({ ...ENV, LISTS_ADMIN }, fetch, memoryNews()), seen = await call(h, { a: 'feed' }, BOSS);
+      expect([LISTS_ADMIN, seen.edit, seen.adm, (await call(h, { a: 'save', id: 'new.abc123', post: post('x') }, BOSS)).status]).toEqual([LISTS_ADMIN, false, false, 403]);
+    }
+  });
+  it('LISTS_ADMIN is a name or a whole e-mail; an e-mail works for somebody without a name too', async () => {
+    for (const more of [{ LISTS_ADMIN: ' Boris ' }, { LISTS_ADMIN: 'Boss@Example.com' }, { LISTS_ADMIN: 'boss@example.com', TEAM_NAMES: '' }]) {
+      const h = makeNews({ ...ENV, ...more }, fetch, memoryNews());
+      expect([more, ...await Promise.all([BOSS, OLGA, hdr('bossy@example.com')].map(async (w) => (await call(h, { a: 'feed' }, w)).edit))]).toEqual([more, true, false, false]);
+    }
+  });
+  it('without LISTS_ADMIN the admin is known by a mark of the e-mail, made with a key of the site', () => {
+    const G = 'g'.repeat(35), M = 'm'.repeat(39), env = { TEAM_NAMES: ENV.TEAM_NAMES, GOOGLE_CLIENT_SECRET: G, GEMINI_API_KEY: M }, all = authConfig(ENV).allowed;
+    const marks = { GOOGLE_CLIENT_SECRET: markOf(G, 'boss@example.com'), GEMINI_API_KEY: markOf(M, 'boss@example.com') };
+    expect(adminOf(env, all, marks)).toBe('boris');
+    expect(adminOf({ ...env, TEAM_NAMES: '' }, all, marks)).toBe('x:boss');
+    expect(adminOf({ ...env, GOOGLE_CLIENT_SECRET: 'n'.repeat(35) }, all, marks)).toBe('boris'); // one key was replaced
+    expect(adminOf({ ...env, GEMINI_API_KEY: undefined }, all, marks)).toBe('boris');
+    expect(adminOf({ ...env, LISTS_ADMIN: 'olga' }, all, marks)).toBe('olga'); // the setting goes first
+    // no key, both keys other ones, somebody who may not sign in, the marks of the real site with made-up keys
+    for (const [e, a, m] of [[{ TEAM_NAMES: ENV.TEAM_NAMES }, all, marks], [{ ...env, GOOGLE_CLIENT_SECRET: M, GEMINI_API_KEY: G }, all, marks], [env, ['b@example.com'], marks], [env, all, undefined]] as const) expect(adminOf(e, a, m)).toBe('');
+    expect(new Set(['boss@example.com', 'b@example.com'].flatMap((e) => [markOf(G, e), markOf(M, e)])).size).toBe(4);
+  });
+  it('when the database does not answer, only the editor is told that it is about editing', async () => {
+    const dead = (async () => { throw new Error('net'); }) as any;
+    for (const [env, f, status, error] of [[{ ...ENV, ...DB }, dead, 502, 'store'], [ENV, fetch, 503, 'store-off']] as const) {
+      const h = makeNews(env, f);
+      for (const [who, edit] of [[BOSS, true], [OLGA, false]] as const) expect(await call(h, { a: 'feed' }, who)).toMatchObject({ status, error, edit });
     }
   });
   it('the page says who it is only on the dev server of this computer', async () => {

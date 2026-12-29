@@ -13,6 +13,8 @@ export interface Feed {
   rev: string; saved: Record<string, Saved>; posts: Post[];
   /** may this person edit; the server checks it again with every change */
   edit: boolean;
+  /** why nobody can edit now: the site has no editor, or its database does not answer (this one is said only to the editor) */
+  off?: 'nobody' | 'store';
   /** only on the dev server of this computer, where there is no sign-in */
   local?: { me: string; team: string[] };
 }
@@ -33,7 +35,7 @@ const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; 
 
 // ---- questions to the server; an answer to an older question never covers a newer one ----
 let asked = 0, taken = 0, writing = 0;
-interface Answer { edit: boolean; me?: string; team?: string[]; same?: true; rev?: string; posts?: Record<string, Saved>; id?: string }
+interface Answer { edit: boolean; adm?: boolean; me?: string; team?: string[]; same?: true; rev?: string; posts?: Record<string, Saved>; id?: string }
 
 export async function ask(body: object): Promise<Answer> {
   const n = ++asked;
@@ -42,7 +44,8 @@ export async function ask(body: object): Promise<Answer> {
     r = await fetch('/api/news', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: askHeaders(), body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
   } catch { throw new NewsError('net'); }
   if (!r.ok) {
-    const code = await r.json().then((j) => j?.error, () => '');
+    const j = await r.json().catch(() => null), code = j?.error;
+    if (j?.edit === true && feed.off !== 'store') tell({ ...feed, off: 'store' });
     throw new NewsError(r.status === 401 ? 'signin' : ['reader', 'rate', 'full', 'size', 'pic'].includes(code) ? code : 'net');
   }
   const a = await r.json().catch(() => { throw new NewsError('net'); }) as Answer;
@@ -50,14 +53,13 @@ export async function ask(body: object): Promise<Answer> {
   return a;
 }
 
+function tell(now: Feed) { feed = now; subs.forEach((f) => f()); }
 function take(a: Answer) {
-  const local = a.me && a.team ? { me: a.me, team: a.team } : undefined;
+  const local = a.me && a.team ? { me: a.me, team: a.team } : undefined, off = a.adm === false ? 'nobody' : undefined;
   if (a.posts && typeof a.rev === 'string') {
-    feed = { rev: a.rev, saved: a.posts, posts: merge(a.posts), edit: a.edit, local };
     try { localStorage.setItem(KEPT, JSON.stringify({ rev: a.rev, saved: a.posts })); } catch { /* only slower next time */ }
-  } else if (feed.edit !== a.edit || feed.local?.me !== local?.me) feed = { ...feed, edit: a.edit, local };
-  else return;
-  subs.forEach((f) => f());
+    tell({ rev: a.rev, saved: a.posts, posts: merge(a.posts), edit: a.edit, off, local });
+  } else if (feed.edit !== a.edit || feed.off !== off || feed.local?.me !== local?.me) tell({ ...feed, edit: a.edit, off, local });
 }
 
 /** A change made here: meanwhile the page does not ask, or the old text would flash up again. */
