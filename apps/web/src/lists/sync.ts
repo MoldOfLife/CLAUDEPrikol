@@ -1,5 +1,6 @@
 import { byHand, diffOps, needsAi, openText, textOf, type Block } from './core';
 import type { Editor } from './editor';
+import { askHeaders } from '../localPerson';
 
 /** Talking to /api/lists. The server knows who is signed in; what I may not see never arrives here. */
 export type Code = 'signin' | 'auth-off' | 'store-off' | 'gone' | 'size' | 'rate' | 'net';
@@ -9,15 +10,12 @@ export interface ListInfo { id: string; at: number; by: string; w: string[]; pin
 export interface ListData { id: string; at: number; by: string; w: string[]; rev: number; blocks: Block[] }
 export interface Answer { me: string; team: string[]; local: boolean; /** the site has an admin who also sees hidden text */ adm: boolean; lists?: ListInfo[]; list?: ListData; same?: boolean }
 
-const PERSON = 'lists.person'; // only on the dev server of this computer, where there is no sign-in
-export const localPerson = { get: () => { try { return sessionStorage.getItem(PERSON) ?? ''; } catch { return ''; } }, set: (v: string) => { try { sessionStorage.setItem(PERSON, v); } catch { /* ignore */ } } };
-
 export async function call(body: object, keepalive = false): Promise<Answer> {
   let r: Response;
   try {
     r = await fetch('/api/lists', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', keepalive, body: JSON.stringify(body),
-      headers: { 'content-type': 'application/json', ...(localPerson.get() ? { 'x-local-person': localPerson.get() } : {}) },
+      headers: askHeaders(),
       ...(keepalive ? {} : { signal: AbortSignal.timeout(30_000) }),
     });
   } catch { throw new ListError('net'); }

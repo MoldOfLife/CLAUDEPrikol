@@ -30,35 +30,55 @@ export function storeEnv(/** @type {Record<string, string|undefined>} */ env) {
 
 export function sealer(/** @type {string} */ secret) {
   const k = Buffer.from(hkdfSync('sha256', secret, 'hos-eta', 'lists-v1', 32));
-  return {
-    lock(/** @type {string} */ id, /** @type {unknown} */ v) {
+  const box = {
+    lockBytes(/** @type {string} */ id, /** @type {Buffer} */ v) {
       const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', k, iv).setAAD(Buffer.from(id));
-      const body = Buffer.concat([c.update(JSON.stringify(v), 'utf8'), c.final()]);
+      const body = Buffer.concat([c.update(v), c.final()]);
       return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64');
     },
     /** null = not ours, damaged, or AUTH_SECRET has changed since */
-    open(/** @type {string} */ id, /** @type {unknown} */ s) {
+    openBytes(/** @type {string} */ id, /** @type {unknown} */ s) {
       try {
         const b = Buffer.from(String(s), 'base64'), d = createDecipheriv('aes-256-gcm', k, b.subarray(0, 12)).setAAD(Buffer.from(id)).setAuthTag(b.subarray(12, 28));
-        return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'));
+        return Buffer.concat([d.update(b.subarray(28)), d.final()]);
       } catch { return null; }
+    },
+    lock: (/** @type {string} */ id, /** @type {unknown} */ v) => box.lockBytes(id, Buffer.from(JSON.stringify(v))),
+    open(/** @type {string} */ id, /** @type {unknown} */ s) {
+      const b = box.openBytes(id, s);
+      try { return b && JSON.parse(b.toString('utf8')); } catch { return null; }
+    },
+  };
+  return box;
+}
+
+/**
+ * Upstash Redis over HTTPS: `run` one command, `multi` several at once (all or none are seen by others).
+ * https://upstash.com/docs/redis/features/restapi
+ */
+export function upstash(/** @type {{ url: string, token: string }} */ at, fetchImpl = fetch) {
+  const post = async (/** @type {string} */ path, /** @type {unknown} */ body) => {
+    const r = await fetchImpl(at.url + path, {
+      method: 'POST', headers: { authorization: `Bearer ${at.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw new Error('store');
+    return r.json();
+  };
+  const result = (/** @type {any} */ j) => { if (!j || j.error) throw new Error('store'); return j.result; };
+  return {
+    run: async (/** @type {(string|number)[]} */ cmd) => result(await post('', cmd)),
+    async multi(/** @type {(string|number)[][]} */ cmds) {
+      const j = await post('/multi-exec', cmds);
+      if (!Array.isArray(j) || j.length !== cmds.length) throw new Error('store');
+      return j.map(result);
     },
   };
 }
 
 /** @param {{ url: string, token: string }} at @param {string} secret @param {typeof fetch} fetchImpl */
 export function redisStore(at, secret, fetchImpl = fetch) {
-  const box = sealer(secret);
-  const run = async (/** @type {(string|number)[]} */ cmd) => {
-    const r = await fetchImpl(at.url, {
-      method: 'POST', headers: { authorization: `Bearer ${at.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(cmd), redirect: 'error', signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) throw new Error('store');
-    const j = await r.json();
-    if (j?.error) throw new Error('store');
-    return j?.result;
-  };
+  const box = sealer(secret), { run } = upstash(at, fetchImpl);
   return {
     async get(/** @type {string} */ id) {
       const [, d] = (await run(['HMGET', key(id), 'r', 'd'])) ?? [];
