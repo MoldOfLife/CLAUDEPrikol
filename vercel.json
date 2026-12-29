@@ -66,6 +66,9 @@
     "api/lists.mjs": {
       "maxDuration": 60
     },
+    "api/news.mjs": {
+      "maxDuration": 30
+    },
     "api/points.mjs": {
       "maxDuration": 20
     }

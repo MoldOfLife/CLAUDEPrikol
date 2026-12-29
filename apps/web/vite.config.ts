@@ -13,6 +13,8 @@ import routeHandler from '../../api/route.mjs';
 import aiHandler from '../../api/ai.mjs';
 // @ts-ignore plain JS module shared with the Vercel function
 import listsHandler from '../../api/lists.mjs';
+// @ts-ignore plain JS module shared with the Vercel function
+import newsHandler from '../../api/news.mjs';
 // @ts-ignore plain JS module shared with the Vercel functions
 import { authRoute } from '../../api/_lib/auth.mjs';
 // @ts-ignore plain JS module shared with /middleware.ts
@@ -50,8 +52,12 @@ function localApi(): Plugin {
       req.url = '/api/lists' + (req.url ?? '');
       void listsHandler(req, res);
     });
+    server.middlewares.use('/api/news', (req, res) => {
+      req.url = '/api/news' + (req.url ?? '');
+      void newsHandler(req, res);
+    });
   };
-  // the shared lists without a sign-in and a database, only on the servers of this computer (never set on Vercel)
+  // the shared lists and the edited posts without a sign-in and a database, only on the servers of this computer (never set on Vercel)
   const local = (server: Parameters<typeof mount>[0]) => { process.env.LISTS_LOCAL = '1'; mount(server); };
   return { name: 'local-api', configureServer: local, configurePreviewServer: local };
 }
