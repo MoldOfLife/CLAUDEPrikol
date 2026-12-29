@@ -3,13 +3,14 @@ import { takeAuthResult } from './account';
 import photo from './home.jpg';
 import { Icon } from './icons';
 import { reduceMotion } from './motion';
+import { News } from './news/News';
 import './home.css';
 
 // The team's own words, in Russian in every language. The ETA counts rush hours but not the weather: that is only a warning.
 const TITLE = 'Эта хуйня сделана для афтер аурсов, чтобы автоматизировать наши базовые задачи по подсчёту ETA';
 const ABOUT = 'Алгоритм калькулятора работает точно: он учитывает правила HOS, пробки в час пик и часовые пояса, а об опасной погоде на маршруте предупреждает.';
 
-/** The start: what this is, two big buttons and the photo. The names of the buttons are the same in every language. */
+/** The start: what this is, two big buttons, the photo and the updates in the corner. The names of the buttons are the same in every language. */
 export function Home({ soon }: { soon: () => void }) {
   const [ready, setReady] = useState(false); // the halves of the photo move only when there is something to see
   const duo = useRef<HTMLDivElement>(null);
@@ -34,6 +35,7 @@ export function Home({ soon }: { soon: () => void }) {
           <a className="homeBtn red" href="#calc"><span>Calculator</span><Icon name="chevron" /></a>
           <a className="homeBtn" href="#list"><span>List</span><Icon name="chevron" /></a>
         </nav>
+        <News />
         <div ref={duo} className={ready ? 'duo on' : 'duo'}>
           <img className="l" src={photo} alt="Фото: половины двух лиц, сложенные в одно" width={323} height={530} onLoad={() => setReady(true)} draggable={false} />
           <img className="r" src={photo} alt="" width={323} height={530} draggable={false} />

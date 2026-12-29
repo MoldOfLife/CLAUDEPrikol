@@ -1,7 +1,7 @@
 /* The start screen. Everything is measured by --ph, the height of the photo, so it keeps its shape on every monitor. */
 .home{--ph:clamp(280px,min(68dvh,42vw),900px);height:100%;overflow:auto;display:grid;align-content:safe center;justify-content:center;grid-template-columns:minmax(0,calc(var(--ph)*2.05));padding:20px clamp(20px,4vw,72px);background:#000;color:#fff}
 .homeIn{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:calc(var(--ph)*.032)}
-.homeTop{grid-column:1/-1;display:grid;gap:.7em;margin-bottom:calc(var(--ph)*.02)}
+.homeTop{display:grid;gap:.7em;margin-bottom:calc(var(--ph)*.02)}
 .homeTop h1{margin:0;font-size:max(23px,calc(var(--ph)*.061));line-height:1.12;font-weight:700;letter-spacing:-.022em;text-wrap:balance}
 .homeTop h1>span{display:inline-block;vertical-align:top;overflow:hidden;padding-bottom:.14em;margin-bottom:-.14em;white-space:pre}
 .homeTop h1>span>span{display:inline-block;animation:wordUp .7s var(--easeOut) both;animation-delay:calc(var(--i)*28ms)}

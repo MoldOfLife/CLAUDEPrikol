@@ -1,0 +1,71 @@
+/* The banner in the corner of the start screen and the feed of updates it opens. */
+
+/* ---- the banner: one more tile of the start screen, over the photo and as wide as it is ---- */
+.nwBan{grid-area:1/2;position:relative;display:grid;width:0;min-width:100%;min-height:calc(var(--ph)*.25);color:#fff;text-decoration:none;border-radius:calc(var(--ph)*.042);animation:nwIn .8s .32s var(--easeOut) both}
+.nwBan:focus-visible{outline:3px solid var(--route);outline-offset:4px}
+.nwPhoto{position:absolute;inset:0;overflow:hidden;border-radius:inherit;border:max(2px,calc(var(--ph)*.0045)) solid #34343B;background:#0C0C0F;transition:border-color .3s}
+.nwPhoto img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 20%;transition:transform .9s var(--easeOut)}
+.nwPhoto::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.94) 12%,rgba(0,0,0,.72) 40%,transparent 66%),linear-gradient(112deg,rgba(0,0,0,.92) 14%,transparent 48%)}
+.nwBan:is(:hover,:focus-visible) .nwPhoto{border-color:#fff}
+.nwBan:is(:hover,:focus-visible) .nwPhoto img{transform:scale(1.07)}
+.nwBan:active{transform:scale(.985)}
+.nwText{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:0;padding:calc(var(--ph)*.03) calc(var(--ph)*.036)}
+.nwText strong{font-size:max(15px,calc(var(--ph)*.03));font-weight:700;line-height:1.2}
+.nwLast{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.nwLast .ic{flex:none;width:max(18px,calc(var(--ph)*.038));height:max(18px,calc(var(--ph)*.038));transition:transform .5s var(--easeOut)}
+.nwBan:is(:hover,:focus-visible) .nwLast .ic{transform:translateX(.2em)}
+.nwText b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;min-width:0;font-size:max(15px,calc(var(--ph)*.03));font-weight:500;line-height:1.25;color:#E4E4E8;text-wrap:balance}
+/* how many posts are not read yet, like on the icon of an app */
+.nwNew{position:absolute;top:-9px;right:-9px;z-index:1;min-width:28px;height:28px;padding:0 8px;display:grid;place-items:center;border-radius:99px;background:#EC0000;box-shadow:0 0 0 4px #000;font-size:14px;font-weight:750;line-height:1;font-variant-numeric:tabular-nums;animation:pop .5s 1s var(--spring) both}
+
+/* ---- the feed; two classes in a name: styles.css may come after this file ---- */
+.overlay.nwOver{display:flex;justify-content:flex-end;align-items:stretch;padding:0}
+.nwFeed{width:min(500px,100vw);display:flex;flex-direction:column;background:#0A0A0B;border-left:1px solid var(--border);box-shadow:-30px 0 80px rgba(0,0,0,.5);outline:0;animation:nwSlide var(--dur3) var(--sheetEase) both}
+.nwOver.closing .nwFeed{animation:nwAway .22s cubic-bezier(.4,0,1,1) forwards}
+.nwTop{flex:none;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + var(--safeT)) 10px 10px 20px;border-bottom:1px solid var(--border)}
+.nwTop h2{font-size:19px;font-weight:750;letter-spacing:-.015em}
+.nwList{flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;padding-bottom:var(--safeB)}
+.nwPost{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;padding:18px 20px 20px;border-bottom:1px solid var(--border)}
+.nwPost:nth-child(-n+4){animation:nwRise .5s calc(.1s + var(--i,0)*.05s) var(--easeOut) both}
+.nwFace{width:44px;height:44px;border-radius:50%;object-fit:cover;object-position:62% 38%}
+.nwBody{min-width:0;display:grid;gap:5px}
+.nwWho{display:flex;align-items:center;gap:7px;margin:0;font-size:14px;color:var(--text2)}
+.nwWho b{color:var(--text);font-weight:700;font-size:15px}
+.nwDot{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#FF6B6B}
+.nwDot::before{content:"";width:8px;height:8px;border-radius:50%;background:#EC0000}
+.nwBody h3{margin:0;font-size:17px;font-weight:700;line-height:1.28;color:var(--text);letter-spacing:-.01em;text-wrap:balance}
+.nwBody>p:not(.nwWho){margin:0;font-size:15px;line-height:1.46;color:#D6D6DB;text-wrap:pretty}
+.nwPics{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;margin-top:8px;border-radius:16px;overflow:hidden;border:1px solid var(--border2)}
+.nwPics a{display:block;background:#000;cursor:zoom-in}
+.nwPics a:focus-visible{outline:3px solid var(--route);outline-offset:-3px}
+.nwPics img{display:block;width:100%;height:auto;transition:opacity .3s}
+.nwPics.two img{height:100%;object-fit:cover}
+.nwPics a:hover img{opacity:.88}
+.nwBy{font-size:12px;line-height:1.35;color:var(--text3)}
+.nwEnd{margin:0;padding:26px 20px 34px;text-align:center;font-size:14px;color:var(--text3)}
+
+/* one picture over the whole screen */
+.overlay.nwBig{z-index:60;display:grid;place-items:center;padding:20px;border:0;border-radius:0;background:rgba(0,0,0,.9);cursor:zoom-out}
+.overlay.nwBig:hover{background:rgba(0,0,0,.9)}
+.overlay.nwBig:active:not(:disabled){transform:none}
+.nwBig img{max-width:100%;max-height:100%;border-radius:14px;animation:popIn var(--dur2) var(--easeOut) both}
+
+@keyframes nwIn{from{opacity:0;transform:translateX(56px)}}
+@keyframes nwSlide{from{transform:translateX(100%)}}
+@keyframes nwAway{to{transform:translateX(100%)}}
+@keyframes nwRise{from{opacity:0;transform:translateY(14px)}}
+
+/* on a phone the banner is a small button in the same corner, the feed takes the whole screen */
+@media (max-width:760px){
+  .nwBan{grid-area:auto;grid-auto-flow:column;order:-1;justify-self:end;width:auto;min-width:0;min-height:44px;border-radius:99px}
+  .nwPhoto{border-width:1.5px;border-color:#55555E}
+  .nwPhoto::after{background:rgba(0,0,0,.55)}
+  .nwText{flex-direction:row;align-items:center;padding:0 18px}
+  .nwText strong{font-size:15px}
+  .nwLast{display:none}
+  .nwNew{position:relative;top:0;right:0;align-self:center;min-width:24px;height:24px;margin:0 10px 0 -8px;padding:0 7px;font-size:13px;box-shadow:none}
+  .nwFeed{width:100vw;border-left:0;animation-name:sheetUp}
+  .nwOver.closing .nwFeed{animation-name:sheetDown}
+  .nwPost{padding-inline:16px}
+  .nwTop{padding-left:16px}
+}
