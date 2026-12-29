@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { initialLang, LOCALE } from '../i18n';
 import { Icon, type IconName } from '../icons';
+import { localPerson } from '../localPerson';
 import { go } from '../page';
 import { nameOf, SHIFT_TZ, type Who } from '../shifts';
 import { newId, type BlockType } from './core';
 import { Editor, type Eye, type Sel } from './editor';
-import { call, ListSync, localPerson, type Code, type ListError, type ListInfo, type Status } from './sync';
+import { call, ListSync, type Code, type ListError, type ListInfo, type Status } from './sync';
 import { TEXTS } from './texts';
 import './lists.css';
 

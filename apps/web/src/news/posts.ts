@@ -1,8 +1,11 @@
 /**
  * The posts of the feed "Что нового" on the start screen, newest first. A new one goes on top of the list:
- *   id    the day and a number in that day, always larger than the id below it: "2026-12-29.3";
+ *   id    the day and the time of the release in Moldova, "2026-12-30.t181500": posts are also written on the site itself
+ *         and stand among these by the time (the first ones only have a number of the day). It never changes afterwards:
+ *         the edits made on the site belong to it;
  *   text  two or three short sentences in Russian: what the dispatcher can do now and where it is;
- *   pics  none, one or two pictures from ./img (webp, up to 1200 px wide), only with made-up drivers, loads and names.
+ *   pics  up to four pictures from ./img (webp, up to 1200 px wide), only with made-up drivers, loads and names.
+ * What was edited, added or deleted on the site lies over this list (see feed.ts and /api/news) and wins.
  */
 import eld from './img/eld.webp';
 import entry from './img/entry.webp';
@@ -11,21 +14,22 @@ import lights from './img/lights.webp';
 import list from './img/list.webp';
 import ratecon from './img/ratecon.webp';
 
-export interface Pic { src: string; w: number; h: number; alt: string; /** whose map or data it is */ by?: string }
+/** `id`: the name of a picture of the code, or the id it got when it was uploaded on the site. */
+export interface Pic { id: string; src: string; w: number; h: number; alt: string; /** whose map or data it is */ by?: string }
 export interface Post { id: string; title: string; text: string; pics?: Pic[] }
 
 export const POSTS: Post[] = [
   {
     id: '2026-12-29.2', title: 'Адрес находится, пока вы его печатаете',
     text: 'У сайта теперь своя база: 7,3 миллиона адресов компаний и складов США. Раньше точку на карте ждали около 6 секунд, теперь обычно меньше секунды. Огни на картинке и есть эти адреса.',
-    pics: [{ src: lights, w: 1000, h: 625, alt: 'Карта США из огней: каждый огонёк это адреса из базы сайта', by: 'Данные: Overture Maps Foundation' }],
+    pics: [{ id: 'lights', src: lights, w: 1000, h: 625, alt: 'Карта США из огней: каждый огонёк это адреса из базы сайта', by: 'Данные: Overture Maps Foundation' }],
   },
   {
     id: '2026-12-29.1', title: 'Видно, где въезд для трака',
     text: 'Сайт обводит нужное здание и ведёт к нему линию от въезда с улицы. Спутник тоже стал чётче: на второй картинке трак-стоп Iowa 80, видно каждый трак. Въезд берётся из открытых карт, поэтому ворота сверяйте с водителем.',
     pics: [
-      { src: entry, w: 900, h: 900, alt: 'Склад на спутнике обведён белым, от улицы к нему идёт синяя линия', by: 'Снимки: USDA NAIP. Карта: © OpenStreetMap' },
-      { src: iowa80, w: 560, h: 560, alt: 'Трак-стоп Iowa 80 на спутнике: видно каждый трак' },
+      { id: 'entry', src: entry, w: 900, h: 900, alt: 'Склад на спутнике обведён белым, от улицы к нему идёт синяя линия', by: 'Снимки: USDA NAIP. Карта: © OpenStreetMap' },
+      { id: 'iowa80', src: iowa80, w: 560, h: 560, alt: 'Трак-стоп Iowa 80 на спутнике: видно каждый трак' },
     ],
   },
   {
@@ -43,12 +47,12 @@ export const POSTS: Post[] = [
   {
     id: '2026-12-28.2', title: 'Часы со скриншота ELD',
     text: 'Нажмите Win+Shift+S, выделите часы водителя и вставьте их в калькулятор через Ctrl+V. Drive, Shift, Cycle и статус заполнятся сами. Картинку читает Google Gemini, сайт её не хранит.',
-    pics: [{ src: eld, w: 784, h: 860, alt: 'Скриншот ELD вставлен в калькулятор, под ним заполненные часы' }],
+    pics: [{ id: 'eld', src: eld, w: 784, h: 860, alt: 'Скриншот ELD вставлен в калькулятор, под ним заполненные часы' }],
   },
   {
     id: '2026-12-28.1', title: 'Списки для следующей смены',
     text: 'Пишите в List, что осталось доделать: список общий, и вся смена видит его сразу. Тема письма копируется одним нажатием. Строку или целый список можно оставить только для выбранных людей. Через неделю список исчезает сам.',
-    pics: [{ src: list, w: 1200, h: 560, alt: 'Общий список с задачами: тема письма выделена синим и скопирована' }],
+    pics: [{ id: 'list', src: list, w: 1200, h: 560, alt: 'Общий список с задачами: тема письма выделена синим и скопирована' }],
   },
   {
     id: '2026-12-27.3', title: 'Кто сейчас на смене',
@@ -61,15 +65,41 @@ export const POSTS: Post[] = [
   {
     id: '2026-12-27.1', title: 'Рейс из rate confirmation',
     text: 'Загрузите PDF, DOCX или фото, и сайт сам найдёт погрузку, выгрузку, время и ставку. Проверьте поля и нажмите «Заполнить маршрут».',
-    pics: [{ src: ratecon, w: 1200, h: 502, alt: 'Окно Rate confirmation: слева документ, справа найденные поля' }],
+    pics: [{ id: 'ratecon', src: ratecon, w: 1200, h: 502, alt: 'Окно Rate confirmation: слева документ, справа найденные поля' }],
   },
 ];
 
-// ---- addresses: #news is the feed, #news/2 one picture of it over the whole screen ----
+// ---- what was written on the site over the posts of the code ----
+/** One edited post: title, text, pictures (a name from the code or an uploaded one). `gone`: deleted. */
+export interface Saved { t: string; x: string; p?: SavedPic[]; gone?: 1 }
+export type SavedPic = string | { id: string; w: number; h: number };
+/** The same limits stand on the server (a test keeps them equal). `bytes`: of one uploaded picture. */
+export const LIMITS = { title: 120, text: 2000, pics: 4, bytes: 450_000 };
+const CODE_PICS = new Map(POSTS.flatMap((p) => p.pics ?? []).map((x) => [x.id, x]));
+
+/** Pictures added in this very tab are shown from its memory: nothing is loaded back only to be seen. */
+export const fresh = new Map<string, string>();
+export const picFrom = (p: SavedPic, alt = ''): Pic | null => (typeof p === 'string' ? CODE_PICS.get(p) ?? null : { ...p, src: fresh.get(p.id) ?? `/api/news?pic=${p.id}`, alt });
+export const toSaved = (p: Post): Saved => ({ t: p.title, x: p.text, ...(p.pics?.length ? { p: p.pics.map((x) => (CODE_PICS.has(x.id) ? x.id : { id: x.id, w: x.w, h: x.h })) } : {}) });
+
+/** The feed as everybody sees it, newest first. */
+export function merge(saved: Record<string, Saved>, code = POSTS): Post[] {
+  const out = code.filter((p) => !saved[p.id]);
+  for (const [id, s] of Object.entries(saved)) {
+    if (s.gone) continue;
+    const pics = (s.p ?? []).flatMap((x) => picFrom(x, s.t) ?? []);
+    out.push({ id, title: s.t, text: s.x, ...(pics.length ? { pics } : {}) });
+  }
+  return out.sort((a, b) => (a.id < b.id ? 1 : -1));
+}
+
+// ---- addresses: #news is the feed, #news/lights one picture of it over the whole screen ----
 export const NEWS = '#news';
-export const PICS = POSTS.flatMap((p) => p.pics ?? []);
-export const picOf = (hash: string): Pic | null => PICS[Number(/^#news\/(\d+)$/.exec(hash)?.[1] ?? -1)] ?? null;
-export const levelOf = (hash: string) => (picOf(hash) ? 2 : hash === NEWS || hash.startsWith(`${NEWS}/`) ? 1 : 0); // an unknown picture opens the feed
+export const picOf = (hash: string, posts: Post[]): Pic | null => {
+  const id = /^#news\/([\w-]+)$/.exec(hash)?.[1];
+  return (id && posts.flatMap((p) => p.pics ?? []).find((x) => x.id === id)) || null;
+};
+export const levelOf = (hash: string, posts: Post[]) => (picOf(hash, posts) ? 2 : hash === NEWS || hash.startsWith(`${NEWS}/`) ? 1 : 0); // an unknown picture opens the feed
 
 /** A number stays with its word and a short word with the next one: "6 секунд", "с водителем" are never torn at the end of a line. */
 export const tidy = (s: string) => s.replace(/(?<=^|[\s«(])(\d[\d,]*|[а-яё]{1,2}) /gi, '$1\u00a0');
@@ -87,7 +117,6 @@ export function dayText(day: string, now = new Date()): string {
 
 // ---- what is read already: the id of the newest post seen, in this browser only ----
 const SEEN = 'news.seen';
-export const latest = () => POSTS[0]?.id ?? '';
 export const loadSeen = () => { try { return localStorage.getItem(SEEN) ?? ''; } catch { return ''; } };
 export const saveSeen = (id: string) => { try { localStorage.setItem(SEEN, id); } catch { /* private mode: the posts stay marked as new */ } };
-export const unread = (seen: string, posts = POSTS) => posts.filter((p) => p.id > seen).length;
+export const unread = (seen: string, posts: Post[]) => posts.filter((p) => p.id > seen).length;

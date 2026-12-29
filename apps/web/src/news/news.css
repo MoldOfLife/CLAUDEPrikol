@@ -20,29 +20,70 @@
 
 /* ---- the feed; two classes in a name: styles.css may come after this file ---- */
 .overlay.nwOver{display:flex;justify-content:flex-end;align-items:stretch;padding:0}
-.nwFeed{width:min(500px,100vw);display:flex;flex-direction:column;background:#0A0A0B;border-left:1px solid var(--border);box-shadow:-30px 0 80px rgba(0,0,0,.5);outline:0;animation:nwSlide var(--dur3) var(--sheetEase) both}
+.nwFeed{position:relative;width:min(500px,100vw);display:flex;flex-direction:column;background:#0A0A0B;border-left:1px solid var(--border);box-shadow:-30px 0 80px rgba(0,0,0,.5);outline:0;animation:nwSlide var(--dur3) var(--sheetEase) both}
 .nwOver.closing .nwFeed{animation:nwAway .22s cubic-bezier(.4,0,1,1) forwards}
 .nwTop{flex:none;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + var(--safeT)) 10px 10px 20px;border-bottom:1px solid var(--border)}
 .nwTop h2{font-size:19px;font-weight:750;letter-spacing:-.015em}
 .nwList{flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;padding-bottom:var(--safeB)}
-.nwPost{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;padding:18px 20px 20px;border-bottom:1px solid var(--border)}
-.nwPost:nth-child(-n+4){animation:nwRise .5s calc(.1s + var(--i,0)*.05s) var(--easeOut) both}
+.nwPost{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;padding:18px 20px 20px;border-bottom:1px solid var(--border)}
+.nwPost.comes{animation:nwRise .5s calc(.1s + var(--i,0)*.05s) var(--easeOut) both}
 .nwFace{width:44px;height:44px;border-radius:50%;object-fit:cover;object-position:62% 38%}
 .nwBody{min-width:0;display:grid;gap:5px}
 .nwWho{display:flex;align-items:center;gap:7px;margin:0;font-size:14px;color:var(--text2)}
 .nwWho b{color:var(--text);font-weight:700;font-size:15px}
-.nwDot{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#FF6B6B}
+.nwWho time{margin-right:auto}
+.nwDot{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#FF6B6B}
 .nwDot::before{content:"";width:8px;height:8px;border-radius:50%;background:#EC0000}
-.nwBody h3{margin:0;font-size:17px;font-weight:700;line-height:1.28;color:var(--text);letter-spacing:-.01em;text-wrap:balance}
-.nwBody>p:not(.nwWho){margin:0;font-size:15px;line-height:1.46;color:#D6D6DB;text-wrap:pretty}
+.nwBody h3{overflow-wrap:anywhere;margin:0;font-size:17px;font-weight:700;line-height:1.28;color:var(--text);letter-spacing:-.01em;text-wrap:balance}
+.nwBody>p:not(.nwWho){margin:0;font-size:15px;line-height:1.46;color:#D6D6DB;text-wrap:pretty;white-space:pre-line;overflow-wrap:anywhere}
 .nwPics{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;margin-top:8px;border-radius:16px;overflow:hidden;border:1px solid var(--border2)}
 .nwPics a{display:block;background:#000;cursor:zoom-in}
 .nwPics a:focus-visible{outline:3px solid var(--route);outline-offset:-3px}
-.nwPics img{display:block;width:100%;height:auto;transition:opacity .3s}
-.nwPics.two img{height:100%;object-fit:cover}
+.nwPics img{display:block;width:100%;height:auto;max-height:620px;object-fit:cover;object-position:50% 0;transition:opacity .3s}
+.nwPics.n2 img{aspect-ratio:1;object-position:50%}
+.nwPics:is(.n3,.n4){grid-auto-flow:row;grid-template-columns:1fr 1fr}
+.nwPics:is(.n3,.n4) img{aspect-ratio:4/3;object-position:50%}
+.nwPics.n3 a:first-child{grid-column:1/-1}
+.nwPics.n3 a:first-child img{aspect-ratio:16/9}
 .nwPics a:hover img{opacity:.88}
 .nwBy{font-size:12px;line-height:1.35;color:var(--text3)}
 .nwEnd{margin:0;padding:26px 20px 34px;text-align:center;font-size:14px;color:var(--text3)}
+
+/* ---- for the one who edits: a row for a new post, a pencil on every post, the form in the place of its text ---- */
+.nwList .nwWrite{display:grid;grid-template-columns:44px minmax(0,1fr) 24px;gap:12px;width:100%;padding:14px 20px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:none;color:var(--text2);font-size:16px;text-align:left}
+.nwList .nwWrite:hover{background:var(--panel);color:var(--text)}
+.nwList .nwWrite:active:not(:disabled){transform:none}
+.nwList .nwWrite:focus-visible{outline-offset:-3px}
+.nwWho .nwPen{width:40px;min-height:40px;margin:-10px -12px -10px 0;color:var(--text3)}
+.nwForm{margin-top:3px}
+.nwBox{border:1px solid var(--border2);border-radius:14px;background:var(--panel);overflow:hidden;transition:border-color .2s}
+.nwBox:focus-within{border-color:var(--text2)}
+.nwForm.over .nwBox{border-color:var(--route);box-shadow:0 0 0 2px var(--route)}
+.nwForm .nwBox textarea{display:block;min-height:0;border:0;border-radius:0;outline:0;background:none;resize:none;overflow:hidden;color:var(--text)}
+.nwForm .nwBox .nwT{padding:12px 14px 6px;font-size:17px;font-weight:700;line-height:1.28;letter-spacing:-.01em}
+.nwForm .nwBox .nwX{padding:4px 14px 12px;font-size:15px;line-height:1.46}
+.nwShots{display:flex;flex-wrap:wrap;gap:8px;padding:2px 12px 12px}
+.nwShot{position:relative;width:78px;height:78px;border-radius:10px;overflow:hidden;background:#000;animation:popIn var(--dur2) var(--easeOut) both}
+.nwShot img{display:block;width:100%;height:100%;object-fit:cover}
+.nwShot.up img{opacity:.35}
+.nwShots .nwShot button{position:absolute;top:0;right:0;width:32px;min-height:32px;padding:0;border:0;border-radius:0 0 0 10px;background:rgba(0,0,0,.72);color:#fff}
+.nwShots .nwShot button:hover{background:#000}
+.nwShots .nwShot button .ic{width:16px;height:16px}
+.nwSpin{position:absolute;inset:0;margin:auto;width:22px;height:22px;border-radius:50%;border:2.5px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .8s linear infinite}
+.nwActs{display:flex;align-items:center;gap:4px;margin-top:10px}
+.nwActs .iconBtn{margin-left:auto}
+.nwActs .iconBtn+.iconBtn{margin-left:0}
+.nwActs .nwDel:hover{color:#FF6B6B}
+.nwLeft{margin:6px 0 0;font-size:13px;color:var(--text3)}
+.nwErr{margin:10px 0 0;font-size:14px;line-height:1.4;color:#FF8A8A}
+.nwGlow{position:absolute;inset:0;pointer-events:none;opacity:0;background:linear-gradient(90deg,rgba(59,130,246,.34),rgba(59,130,246,.08));animation:nwGlow 2.2s ease-out}
+.nwNote{position:absolute;z-index:2;left:50%;bottom:calc(18px + var(--safeB));translate:-50%;display:flex;align-items:center;gap:12px;max-width:calc(100% - 32px);min-height:46px;padding:4px 18px;border-radius:99px;background:var(--text);color:var(--bg);font-weight:600;white-space:nowrap;box-shadow:0 10px 34px rgba(0,0,0,.6);animation:nwRise .35s var(--spring) both}
+.nwNote.leaving{animation:nwFade .2s forwards}
+.nwNote button{min-height:36px;margin-right:-12px;padding:0 14px;border:0;border-radius:99px;background:var(--bg);color:var(--text);font-weight:650}
+.nwNote button:hover{background:#000}
+/* only on the dev server of this computer: who I am */
+.nwMe{margin:0 4px 0 auto;font-size:13px;color:var(--text3)}
+.nwMe select{width:auto;min-height:32px;padding:0 26px 0 8px;font-size:13px}
 
 /* one picture over the whole screen */
 .overlay.nwBig{z-index:60;display:grid;place-items:center;padding:20px;border:0;border-radius:0;background:rgba(0,0,0,.9);cursor:zoom-out}
@@ -54,6 +95,8 @@
 @keyframes nwSlide{from{transform:translateX(100%)}}
 @keyframes nwAway{to{transform:translateX(100%)}}
 @keyframes nwRise{from{opacity:0;transform:translateY(14px)}}
+@keyframes nwFade{to{opacity:0}}
+@keyframes nwGlow{0%,35%{opacity:1}}
 
 /* on a phone the banner is a small button in the same corner, the feed takes the whole screen */
 @media (max-width:760px){
@@ -66,6 +109,7 @@
   .nwNew{position:relative;top:0;right:0;align-self:center;min-width:24px;height:24px;margin:0 10px 0 -8px;padding:0 7px;font-size:13px;box-shadow:none}
   .nwFeed{width:100vw;border-left:0;animation-name:sheetUp}
   .nwOver.closing .nwFeed{animation-name:sheetDown}
-  .nwPost{padding-inline:16px}
+  .nwPost,.nwList .nwWrite{padding-inline:16px}
+  .nwForm .nwBox .nwX{font-size:16px} /* smaller letters make a phone zoom in */
   .nwTop{padding-left:16px}
 }

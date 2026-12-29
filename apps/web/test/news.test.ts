@@ -1,6 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { dayOf, dayText, levelOf, picOf, PICS, POSTS, tidy, unread } from '../src/news/posts';
+// @ts-ignore plain JS module
+import { MAX_PIC, MAX_PICS, MAX_TEXT, MAX_TITLE, cleanPost } from '../../../api/news.mjs';
+import { pause } from '../src/news/feed';
+import { dayOf, dayText, levelOf, LIMITS, merge, picOf, POSTS, tidy, toSaved, unread } from '../src/news/posts';
+
+const PICS = POSTS.flatMap((p) => p.pics ?? []);
 
 const at = (f: string) => new URL(`../src/${f}`, import.meta.url), text = (f: string) => readFileSync(at(f), 'utf8');
 const file = (src: string) => decodeURIComponent(src.split('/').pop()!);
@@ -14,9 +19,9 @@ function sizeOf(b: Buffer): [number, number] {
 }
 
 describe('the posts', () => {
-  it('stand newest first, each with a real day and a number of its own', () => {
+  it('stand newest first, each with a real day and a number or a time of its own', () => {
     for (const p of POSTS) {
-      expect(p.id).toMatch(/^\d{4}-\d\d-\d\d\.\d$/); // one digit: ids are compared as text
+      expect(p.id).toMatch(/^\d{4}-\d\d-\d\d\.(\d|t([01]\d|2[0-3])[0-5]\d[0-5]\d)$/); // ids are compared as text; the server knows only these two forms
       expect(new Date(`${dayOf(p)}T00:00:00Z`).toISOString().slice(0, 10)).toBe(dayOf(p));
       expect(p.title.trim() && p.text.trim()).toBeTruthy();
     }
@@ -32,7 +37,11 @@ describe('the posts', () => {
     }
     expect(readdirSync(at('news/img')).filter((f) => !f.startsWith('.')).sort()).toEqual(PICS.map((p) => file(p.src)).sort());
     expect(PICS.length).toBeGreaterThan(0); // the first one is on the banner
-    expect(POSTS.every((p) => !p.pics || (p.pics.length > 0 && p.pics.length < 3))).toBe(true);
+    expect(new Set(PICS.map((p) => p.id)).size).toBe(PICS.length); // the name of a picture is its address and stands in the edits
+  });
+  it('can all be edited on the site: the server takes every one of them as it is', () => {
+    for (const p of POSTS) expect(cleanPost(toSaved(p))).toEqual(toSaved(p));
+    expect([MAX_TITLE, MAX_TEXT, MAX_PICS, MAX_PIC]).toEqual([LIMITS.title, LIMITS.text, LIMITS.pics, LIMITS.bytes]);
   });
   it('hold no e-mail and no phone number', () => {
     for (const p of POSTS) expect(`${p.title} ${p.text}`).not.toMatch(/\S@\S|\d{3}\D{0,2}\d{3}\D?\d{4}/);
@@ -51,9 +60,29 @@ describe('the feed', () => {
     expect(dayText('2026-03-28', new Date(2026, 2, 29, 12))).toBe('вчера'); // the night the clocks change
   });
   it('knows its addresses', () => {
-    expect(['', '#calc', '#newspaper', '#news', '#news/0', '#news/99', '#news/x', '#news/'].map(levelOf)).toEqual([0, 0, 0, 1, 2, 1, 1, 1]);
-    expect(picOf('#news/0')).toBe(PICS[0]);
-    expect(['', '#news', '#news/', '#news/99', '#news/x'].map(picOf)).toEqual([null, null, null, null, null]);
+    expect(['', '#calc', '#newspaper', '#news', '#news/lights', '#news/nothing', '#news/'].map((h) => levelOf(h, POSTS))).toEqual([0, 0, 0, 1, 2, 1, 1]);
+    expect(picOf('#news/lights', POSTS)).toBe(PICS[0]);
+    expect(['', '#news', '#news/', '#news/nothing', '#news/lights/x'].map((h) => picOf(h, POSTS))).toEqual([null, null, null, null, null]);
+    expect(levelOf('#news/lights', merge({ '2026-12-29.2': { t: 'a', x: '' } }))).toBe(1); // taken out of the post: only the feed
+  });
+  it('lays what was edited on the site over the posts of the code', () => {
+    const code = [{ id: '2026-12-29.2', title: 'два', text: 'x', pics: [PICS[0]] }, { id: '2026-12-29.1', title: 'один', text: 'x' }], up = { id: 'a'.repeat(16), w: 40, h: 30 };
+    const all = merge({
+      '2026-12-29.1': { t: 'один!', x: 'y', p: [PICS[0].id, 'no-such-picture', up] },
+      '2026-12-29.2': { t: '', x: '', gone: 1 },
+      '2026-12-29.t154207abcdef': { t: 'днём', x: '' },
+      '2026-12-30.t080000abcdef': { t: 'утром', x: '' },
+      '2026-12-28.t235959abcdef': { t: 'вчера', x: '' },
+    }, code);
+    expect(all.map((p) => p.title)).toEqual(['утром', 'днём', 'один!', 'вчера']);
+    expect(all[2].pics).toEqual([PICS[0], { ...up, src: `/api/news?pic=${up.id}`, alt: 'один!' }]);
+    expect(merge({}, code)).toEqual(code);
+    expect(toSaved(all[2])).toEqual({ t: 'один!', x: 'y', p: [PICS[0].id, up] }); // and back again, as the form needs it
+  });
+  it('asks often while it is read and seldom when nobody touches the page', () => {
+    const min = 60_000;
+    expect([[true, 0], [true, 5 * min], [true, 20 * min], [false, 0], [false, 5 * min]].map(([open, idle]) => pause(open as boolean, idle as number))).toEqual([2000, 10_000, min, 3000, 15_000]);
+    expect(8 * 31 * 24 * 60 * min / pause(true, 60 * min)).toBeLessThan(400_000); // eight pages left open for a whole month
   });
   it('keeps a number and a short word with the next one', () => {
     expect(tidy('Ждали около 6 секунд, и с водителем в 04:30')).toBe('Ждали около 6\u00a0секунд, и\u00a0с\u00a0водителем в\u00a004:30');
