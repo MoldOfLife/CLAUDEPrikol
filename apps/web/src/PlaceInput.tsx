@@ -5,6 +5,10 @@ import { ambiguous } from './precise';
 
 /** The building / entry lookup is its own small file, fetched when first needed (and warmed up on focus). */
 const loadEntry = () => import('./entry');
+/** The live services are asked only after a short pause in typing; the site's own database answers every letter. */
+const TYPING_PAUSE_MS = 140;
+/** Everything an address needs, into the browser ahead of time. */
+const warmUp = () => { void loadEntry(); void import('./addrDb').then((m) => Promise.all([m.loadZips(), m.loadTowns()])).catch(() => {}); void import('./tileSite').then((m) => m.tileTemplate()).catch(() => {}); };
 import { STATE_LABELS } from './states';
 import { Icon } from './icons';
 import { trip } from './trip';
@@ -67,6 +71,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     setNote(null);
     const q = text.trim();
     if (coord) {
+      void import('./nearCity').then((m) => m.loadTowns()).catch(() => {});
       setItems(coord.inUS ? [{ label: fmtCoords(coord.lat, coord.lon), sub: t.coords, lat: coord.lat, lon: coord.lon, coords: true }] : []);
       if (!coord.inUS) setNote(t.coordsOutside);
       setHi(0); setOpen(true);
@@ -74,34 +79,43 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     }
     if (q.length < 2) { setItems([]); return; }
     const ac = new AbortController();
-    const timer = window.setTimeout(() => {
-      setBusy(true);
-      void searchLive(q, ac.signal, (list, done) => {
-        // already picked (Enter before the last service answered): a late answer must not open the list again
-        if (ac.signal.aborted || !typed.current) return;
-        setItems(list); setHi(0); openList();
-        if (done) setBusy(false);
-        if (done && !list.length) setNote(navigator.onLine === false ? t.offlineBanner : t.noMatches);
-        const asked = !!list.length && list.some((p) => p.number || p.issues);
-        const addrQ = looksLikeAddress(q);
-        if (done && asked && addrQ) setNote(ambiguous(list) ? t.pickOne : !list[0].exact ? t.noExact : null);
-        // one verified exact address (or, for a city, the finished list's first answer) is enough
-        const sure = list.length > 0 && (addrQ ? !!list[0].exact && !ambiguous(list) : done);
-        onPreview?.(sure && !list[0].coords ? list[0] : null);
-        if (enterPending.current && (sure || done)) {
-          enterPending.current = false;
-          if (sure) void pick(list[0]);
-          else if (fromDraft.current) setNeedPick(true);
-        }
-      }).finally(() => { if (!ac.signal.aborted) setBusy(false); });
-    }, 140);
-    return () => { clearTimeout(timer); ac.abort(); setBusy(false); };
+    setBusy(true);
+    void searchLive(q, ac.signal, (list, done) => {
+      // already picked (Enter before the last service answered): a late answer must not open the list again
+      if (ac.signal.aborted || !typed.current) return;
+      setItems(list); setHi(0); openList();
+      if (done) setBusy(false);
+      if (done && !list.length) setNote(navigator.onLine === false ? t.offlineBanner : t.noMatches);
+      const asked = !!list.length && list.some((p) => p.number || p.issues);
+      const addrQ = looksLikeAddress(q);
+      if (done && asked && addrQ) setNote(ambiguous(list) ? t.pickOne : !list[0].exact && !list[0].begun ? t.noExact : null);
+      // one verified exact address (or, for a city, the finished list's first answer) is enough
+      const sure = list.length > 0 && (addrQ ? !!list[0].exact && !ambiguous(list) : done);
+      onPreview?.(sure && !list[0].coords ? list[0] : null);
+      if (enterPending.current && (sure || done)) {
+        enterPending.current = false;
+        if (sure) void pick(list[0]);
+        else if (fromDraft.current) setNeedPick(true);
+      }
+    }, TYPING_PAUSE_MS).finally(() => { if (!ac.signal.aborted) setBusy(false); });
+    return () => { ac.abort(); setBusy(false); };
   }, [text, coord?.lat, coord?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the map around the suggestion that will probably be picked is fetched ahead: its building and entry are there at once
+  const next = open ? items[hi] : undefined;
+  useEffect(() => {
+    if (!next?.number) return;
+    const timer = window.setTimeout(() => void import('./tileSite').then((m) => m.warmTiles(next)).catch(() => {}), next.exact ? 0 : TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [next]);
 
   const refining = useRef<AbortController | null>(null);
   const current = useRef(value);
   current.current = value;
-  async function pick(p: Place) {
+  async function pick(chosen: Place) {
+    // finished by the user's own choice: now it is the address asked for
+    const { begun, ...rest } = chosen;
+    const p: Place = begun ? { ...rest, exact: true, issues: [] } : chosen;
     typed.current = false; fromDraft.current = false; setNeedPick(false);
     setOpen(false);
     refining.current?.abort();
@@ -113,12 +127,25 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
       await refine(p);
       return;
     }
-    setBusy(true); setNote(t.coordsLooking); setOpen(true);
-    const near = await reversePlace(p.lat, p.lon);
-    setBusy(false);
-    if (!near) { typed.current = true; setNote(t.coordsOutside); setItems([]); return; }
-    setNote(null); setOpen(false); setItems([]);
-    onPick({ label: `${near.label} (${fmtCoords(p.lat, p.lon)})`, sub: '', lat: p.lat, lon: p.lon });
+    // the point is known: it is used at once, named by the nearest town; the name of the place there comes a little later
+    const at = fmtCoords(p.lat, p.lon);
+    const named = (label: string): Place => ({ label: label ? `${label} (${at})` : at, sub: '', lat: p.lat, lon: p.lon });
+    const ac = new AbortController();
+    refining.current = ac;
+    const looked = reversePlace(p.lat, p.lon);
+    const town = await import('./nearCity').then((m) => m.townPlace(p.lat, p.lon)).catch(() => null);
+    if (ac.signal.aborted) return;
+    const first = named(town?.label ?? '');
+    setNote(null); setItems([]);
+    current.current = first;
+    onPick(first);
+    const near = await looked;
+    // changed, cleared or moved meanwhile: a late name must not bring the old point back
+    if (ac.signal.aborted || current.current?.label !== first.label) return;
+    if (!near) { onPick(null); setNote(t.coordsOutside); setOpen(true); return; }
+    if (near.sub === 'map point') return; // the name service is down
+    const better = named(near.label);
+    if (better.label !== first.label) { current.current = better; onPick(better, true); }
   }
 
   /** The official point, the building and the truck entry on the address's street; each better answer updates the place. */
@@ -146,6 +173,9 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
     if (value?.exact && value.number && value.street && !value.access?.road) void refine(value, true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // once the page is up and quiet: the first letter typed finds everything in place
+  useEffect(() => { const timer = window.setTimeout(warmUp, 2000); return () => clearTimeout(timer); }, []);
+
   const listId = `${id}-list`;
   const showList = open && (items.length > 0 || !!note);
   return (
@@ -155,7 +185,7 @@ export function PlaceInput({ value, placeholder, label, onPick, onFocusField, on
         role="combobox" aria-expanded={showList} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={showList && items.length ? `${id}-o${hi}` : undefined}
         onChange={(e) => { fromDraft.current = false; setNeedPick(false); typed.current = true; enterPending.current = false; refining.current?.abort(); setText(e.target.value); if (!e.target.value) onPick(null); }}
-        onFocus={(e) => { void loadEntry(); e.target.select(); onFocusField?.(e.target); if (items.length || note) setOpen(true); }}
+        onFocus={(e) => { warmUp(); e.target.select(); onFocusField?.(e.target); if (items.length || note) setOpen(true); }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (!open || !items.length) && typed.current && text.trim().length > 2) { e.preventDefault(); enterPending.current = true; return; }

@@ -5,6 +5,19 @@ Buildings, streets and house numbers: (c) OpenStreetMap contributors, ODbL: http
 Address ranges: US Census Bureau (public domain)
 List of county and city services: OpenAddresses, https://openaddresses.io
 
+The site's own address database (files under /adb/) is made from the open data of the Overture Maps Foundation,
+overturemaps.org, with changes: only a part of it, joined and packed. Terms of every source: https://docs.overturemaps.org/attribution/
+  Business listings: Meta, Microsoft, BrightQuery, Uberall, DAC, PinMeTo, Birdeye, OpenTravel, RenderSEO, CDLA-Permissive-2.0, https://cdla.dev/permissive-2-0/
+  Business listings: Foursquare OS Places, (c) Foursquare Labs, Inc., Apache-2.0, https://www.apache.org/licenses/LICENSE-2.0
+  Business listings: AllThePlaces, CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+  Address points: National Address Database, US Department of Transportation, and the states and counties that contribute to it
+  Address points: state, county and city offices, by way of OpenAddresses. CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
+    Nevada County, CA; Sacramento County, CA; Athens-Clarke County GIS, GA; DeKalb County, GA; City of Boise, ID; Hillsborough County, FL; Manatee County, FL; Waupaca County, WI.
+    Others: counties of California and Florida (public records); City and County of San Francisco and Napa County, CA (PDDL); New Orleans, LA (CC0);
+    Colorado Governor's Office of Information Technology; MassGIS; MnGeo; MARIS, Mississippi; Oakland County, MI; Carson City, NV;
+    NYC Department of City Planning; Oregon GeoHub; City of Scranton GIS, PA (PDDL).
+  Towns (towns.bin): (c) OpenStreetMap contributors, ODbL 1.0, this file is given under the same licence, https://www.openstreetmap.org/copyright
+
 County and city address services (place | publisher to be named | terms | link to the terms).
 The points are shown as they are given, without any warranty of the publishers.
 

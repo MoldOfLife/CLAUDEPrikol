@@ -221,8 +221,10 @@ describe('entry and building', () => {
   it('a second lookup of the same address uses the cache', async () => {
     net((url) => (url.includes('nearest') ? nearest(ADDR.lat, ADDR.lon) : building(ADDR.lat, ADDR.lon)));
     await resolvePrecise(ADDR, undefined, () => {});
+    await tick(20); // the question about signed truck gates goes out in the background
     const n = calls.length;
     await resolvePrecise(ADDR, undefined, () => {});
+    await tick(20);
     expect(calls.length).toBe(n);
   });
 

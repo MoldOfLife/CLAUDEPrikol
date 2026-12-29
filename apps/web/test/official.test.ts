@@ -129,6 +129,24 @@ describe('where the truck turns in', () => {
     const across = way(4, { highway: 'service' }, [[LAT - 0.00135, LON - 0.0008], [LAT - 0.003, LON - 0.0008]]);
     expect(pickEntry([nandina, across], 'Nandina Ave', at)!.lon).toBeCloseTo(LON, 6);
   });
+  it('a divided road: neither the neighbour\u2019s driveway across it nor a gap in the median, even when they come nearer to the property', () => {
+    const line = (id: number, d: number) => way(id, { highway: 'secondary', name: 'Losee Road' }, [[LAT - 0.00135 - d, LON - 0.004], [LAT - 0.00135 - d, LON + 0.004]]);
+    const road = [line(10, 0), line(11, 0.00015)];
+    const theirs = way(12, { highway: 'service' }, [[LAT - 0.0015, LON - 0.0012], [LAT - 0.0018, LON - 0.0011], [LAT - 0.0018, LON]]);
+    const gap = way(13, { highway: 'service' }, [[LAT - 0.0015, LON + 0.0005], [LAT - 0.00135, LON + 0.0005]]);
+    const e = pickEntry([...road, theirs, gap], 'Losee Rd', at)!;
+    expect(e.lon).toBeCloseTo(LON, 6);
+    expect(e.lat).toBeCloseTo(LAT - 0.00135, 6);
+    expect(pickEntry([...road, theirs, gap, drive], 'Losee Rd', at)!.lon).toBeCloseTo(LON + 0.0012, 6);
+    // one line over both sides of the street leads to the property as well
+    const both = way(14, { highway: 'service' }, [[LAT - 0.002, LON - 0.0009], [LAT - 0.0015, LON - 0.0009], [LAT - 0.00135, LON - 0.0009], [LAT - 0.0008, LON - 0.0009]]);
+    expect(pickEntry([...road, theirs, gap, both], 'Losee Rd', at)!.lon).toBeCloseTo(LON - 0.0009, 6);
+  });
+  it('a street that turns around the property: a driveway from its other leg counts', () => {
+    const bend = way(15, { highway: 'residential', name: 'Losee Road' }, [[LAT - 0.00135, LON - 0.004], [LAT - 0.00135, LON + 0.0015], [LAT + 0.003, LON + 0.0015]]);
+    const side = way(16, { highway: 'service' }, [[LAT - 0.0003, LON + 0.0015], [LAT - 0.0003, LON + 0.0006]]);
+    expect(pickEntry([bend, side], 'Losee Rd', at)).toMatchObject({ lat: LAT - 0.0003, lon: LON + 0.0015 });
+  });
   it('a gate signed for trucks wins over a nearer one; closed to trucks never', () => {
     const cars = way(5, { highway: 'service' }, [[LAT - 0.00135, LON - 0.0008], [LAT, LON - 0.0008]]);
     const trucks = { ...drive, tags: { highway: 'service', hgv: 'designated' } };
@@ -356,6 +374,22 @@ describe('/api/points', () => {
     hosts.length = 0;
     await lookup({ n: '1', lat: 39.9, lon: -86.3, m: 8000, st: 'IN' }, f);
     expect(hosts).toEqual([]);
+  });
+  it('a slow office does not hold an address another one has given, and one that is silent gets a rest', async () => {
+    const at = { n: '3033', lat: 38.627, lon: -90.199, m: 700, st: 'NV' }; // NV: the federal service is not asked
+    const near = servicesAt(36.2146, -115.1295);
+    expect(near.length).toBeGreaterThan(1);
+    const asked: string[] = [];
+    const f = async (u: string, init: any) => {
+      asked.push(new URL(u).host);
+      if (u.includes('clarkcountynv')) return json({ features: [{ attributes: { strno: 3033, strname: 'LOSEE', strtype: 'RD' }, geometry: { x: -115.13, y: 36.2146 } }] });
+      await new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('', 'TimeoutError'))));
+      throw new Error('never');
+    };
+    const t = Date.now();
+    const r = await lookup({ ...at, lat: 36.2146, lon: -115.1295 }, f as any);
+    expect(r.points).toHaveLength(1);
+    expect(Date.now() - t).toBeLessThan(1500);
   });
   it('a huge or broken answer is refused', async () => {
     await expect(askNad(Q, async () => new Response('x', { headers: { 'content-length': '99999999' } }))).rejects.toThrow('big');

@@ -101,23 +101,61 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((res, rej)
 const near = (a: Place, b: Place, m = 250) => haversine([a.lat, a.lon], [b.lat, b.lon]) * M_PER_MI < m;
 
 /**
- * Live search: every service reports as soon as it answers, so the list fills in fast.
+ * Live search: the site's own address database first, at once and without waiting for a pause in typing. When it knows the
+ * whole address by the address office's own point, nobody else is asked. Else, after `pause` ms without a new letter,
+ * every service reports as soon as it answers, so the list fills in fast.
  * Street addresses also go to OSM Nominatim (exact house) and the US Census geocoder
  * (every US address range, abbreviations like N / St / Hwy understood); exact matches come first.
  */
-export async function searchLive(q: string, signal: AbortSignal | undefined, onUpdate: (list: Place[], done: boolean) => void): Promise<void> {
+export async function searchLive(q: string, signal: AbortSignal | undefined, onUpdate: (list: Place[], done: boolean) => void, pause = 0): Promise<void> {
   const key = cacheKey(q);
   const hit = cache.get(key);
   if (hit) { onUpdate(hit, true); return; }
   const addr = looksLikeAddress(q);
   const want = parseUsAddress(q);
-  let census: Place[] = [], nom: Place[] = [], fuzzy: Place[] = [];
+  let towns: { first: Place[]; rest: Place[] } = { first: [], rest: [] };
+  let own: Place[] = [], census: Place[] = [], nom: Place[] = [], fuzzy: Place[] = [];
   const merged = () => {
-    if (!addr) return [...nom, ...fuzzy.filter((f) => !nom.some((n) => near(n, f, 150)))].slice(0, 7);
+    if (!addr) {
+      const found = [...nom, ...fuzzy.filter((f) => !nom.some((n) => near(n, f, 150)))];
+      const town = (f: Place, list: Place[]) => list.some((x) => x.label === f.label && near(x, f, 5000));
+      const list = [...towns.first, ...found.filter((f) => !town(f, towns.first))];
+      return [...list, ...towns.rest.filter((r) => !town(r, list))].slice(0, 7);
+    }
     // every answer is checked against the request; the same address from several services becomes one entry
-    return order(mergeSame(rate(want, [...census, ...nom, ...fuzzy]))).slice(0, 7);
+    const begun = own.filter((p) => p.begun), same = (a: Place, b: Place) => !!a.street && !!b.street && a.number === b.number && sameStreet(a.street, b.street) && near(a, b, 1500);
+    const rated = order(mergeSame(rate(want, [...own.filter((p) => !p.begun), ...census, ...nom, ...fuzzy])));
+    // an address that is still being typed: what it may become comes before answers that differ from the text
+    const sure = rated.filter((p) => p.exact), rest = rated.filter((p) => !p.exact && !begun.some((b) => same(b, p)));
+    return [...sure, ...begun.filter((b) => !sure.some((p) => same(b, p))), ...rest].slice(0, 7);
   };
   const emit = () => { if (!signal?.aborted) { const l = merged(); if (l.length) onUpdate(l, false); } };
+  if (addr) {
+    const mine = import('./addrDb').then((m) => m.searchDb(q)).catch(() => null).then((a) => {
+      if (!a || signal?.aborted) return false;
+      own = a.list as Place[];
+      const l = merged();
+      const sure = a.sure && l.length === 1 && !!l[0].exact;
+      if (sure) { cache.set(key, l); onUpdate(l, true); } else emit();
+      return sure;
+    });
+    // a moment for the database alone: usually it has answered before the pause in typing is over
+    const found = new Promise<true>((yes) => { void mine.then((sure) => { if (sure) yes(true); }); });
+    if (await Promise.race([found, sleep(pause, signal).then(() => false, () => true)])) return;
+    if (signal?.aborted) return;
+    const late = new AbortController();
+    signal?.addEventListener('abort', () => late.abort(), { once: true });
+    signal = late.signal;
+    void mine.then((sure) => { if (sure) late.abort(); });
+  } else {
+    // a town by its name: the site knows them all, with their centres
+    const a = await import('./addrDb').then((m) => m.searchTowns(q)).catch(() => null);
+    if (signal?.aborted) return;
+    if (a) towns = a as typeof towns;
+    if (a?.sure) { const l = merged(); cache.set(key, l); onUpdate(l, true); return; }
+    emit();
+    if (pause) { try { await sleep(pause, signal); } catch { return; } }
+  }
   const jobs: Promise<unknown>[] = [photonSearch(q, signal).then((r) => { fuzzy = r; emit(); }).catch(() => {})];
   if (addr) {
     jobs.push(censusSearch(q, signal).then((r) => { census = r; emit(); }).catch(() => {}));
