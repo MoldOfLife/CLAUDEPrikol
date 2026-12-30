@@ -15,10 +15,10 @@ export const WEEK = {
   sveat: [null, [0, 10], null, [0, 9], [0, 10], null, [10, 24]],
   olga: [null, [0, 8], [0, 8], [9, 17], null, [0, 8], [0, 10]],
   damian: [null, [0, 8], [0, 8], null, [0, 8], [15, 24], [15, 24]],
-  danu: [[0, 9], [9, 17], [9, 17], null, null, null, [0, 10]],
+  danu: [[0, 9], null, null, [0, 9], [0, 9], [10, 24], null],
   augustin: [[9, 17], [9, 17], [9, 17], null, null, [0, 10], [0, 10]],
   ion: [[0, 10], null, null, [8, 17], [8, 17], [0, 11], null],
-  boris: [[0, 9], null, null, [0, 9], [0, 9], [10, 24], null],
+  boris: [[0, 9], [9, 17], [9, 17], null, null, null, [0, 10]],
   timur: [[8, 17], null, [0, 10], [0, 10], [8, 17], null, null],
 } satisfies Record<string, readonly (Hours | null)[]>;
 export type Who = keyof typeof WEEK;

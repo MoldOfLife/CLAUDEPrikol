@@ -7,8 +7,8 @@ const hours = (w: Who) => WEEK[w].map((h) => (h ? h[1] - h[0] : 0));
 describe('the after-hours schedule', () => {
   it('gives the same hours as the bottom row of the team table, day by day', () => {
     expect(Object.fromEntries((Object.keys(WEEK) as Who[]).map((w) => [w, hours(w)]))).toEqual({
-      sveat: [0, 10, 0, 9, 10, 0, 14], olga: [0, 8, 8, 8, 0, 8, 10], damian: [0, 8, 8, 0, 8, 9, 9], danu: [9, 8, 8, 0, 0, 0, 10],
-      augustin: [8, 8, 8, 0, 0, 10, 10], ion: [10, 0, 0, 9, 9, 11, 0], boris: [9, 0, 0, 9, 9, 14, 0], timur: [9, 0, 10, 10, 9, 0, 0],
+      sveat: [0, 10, 0, 9, 10, 0, 14], olga: [0, 8, 8, 8, 0, 8, 10], damian: [0, 8, 8, 0, 8, 9, 9], danu: [9, 0, 0, 9, 9, 14, 0],
+      augustin: [8, 8, 8, 0, 0, 10, 10], ion: [10, 0, 0, 9, 9, 11, 0], boris: [9, 8, 8, 0, 0, 0, 10], timur: [9, 0, 10, 10, 9, 0, 0],
     });
   });
 
@@ -33,7 +33,7 @@ describe('the after-hours schedule', () => {
   });
 
   it('now and next, also over midnight and over the end of the week', () => {
-    expect(onShift({ day: 6, min: 484 }).map((s) => s.who)).toEqual(['olga', 'danu', 'augustin']);
+    expect(onShift({ day: 6, min: 484 }).map((s) => s.who)).toEqual(['olga', 'augustin', 'boris']);
     expect(nextUp({ day: 6, min: 484 })).toEqual({ day: 6, from: 10, who: ['sveat'] });
     expect(onShift({ day: 6, min: 600 }).map((s) => s.who)).toEqual(['sveat']); // 10:00 sharp: the shift has changed
     expect(onShift({ day: 0, min: 19 * 60 })).toEqual([]);
