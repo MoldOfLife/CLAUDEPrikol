@@ -7,16 +7,24 @@
  * 30 days. Every request checks the e-mail against ALLOWED_EMAILS again, so removing an address from the list
  * locks that person out at once; changing AUTH_SECRET signs everyone out.
  *
+ * The same steps connect the person's own work mail (login?for=mail): Google then gives a key to that one mailbox.
+ * It is encrypted and kept only in a second HttpOnly cookie of that browser, never in a database (see mail.mjs).
+ *
  * Files in api/_lib are not routes (Vercel skips names starting with "_").
  * Nothing about the user (e-mail, IP, tokens) is written to logs.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { sealer } from './liststore.mjs';
 
 const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
 const GOOGLE_ISS = ['accounts.google.com', 'https://accounts.google.com'];
 export const SESSION_DAYS = 30;
 const STATE_MIN = 10;
+/** Google has no narrower permission that lets a message be marked as read; this one also covers sending, which the site never does. */
+export const MAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+/** Google itself ends a key nobody has used for six months. */
+const MAIL_DAYS = 180;
 
 /** Settings from the server environment (never VITE_*: none of this reaches the page). */
 export function authConfig(env = process.env) {
@@ -71,8 +79,8 @@ export function readCookies(/** @type {any} */ req) {
 const secureSite = (/** @type {string} */ origin) => origin.startsWith('https://');
 /** __Host- names on HTTPS: the browser then only accepts them from this exact host, over HTTPS, for the whole site. */
 export const cookieNames = (/** @type {string} */ origin) => (secureSite(origin)
-  ? { session: '__Host-hos_s', state: '__Host-hos_o' }
-  : { session: 'hos_s', state: 'hos_o' });
+  ? { session: '__Host-hos_s', state: '__Host-hos_o', mail: '__Host-hos_m' }
+  : { session: 'hos_s', state: 'hos_o', mail: 'hos_m' });
 
 function cookie(/** @type {string} */ name, /** @type {string} */ value, /** @type {number} */ maxAgeSec, /** @type {string} */ origin) {
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secureSite(origin) ? '; Secure' : ''}`;
@@ -84,6 +92,17 @@ export function sessionEmail(/** @type {any} */ req, cfg = authConfig(), now = D
   const s = unseal(readCookies(req)[cookieNames(cfg.origin).session], cfg.secret, now);
   const email = typeof s?.e === 'string' ? s.e : null;
   return email && cfg.allowed.has(email) ? email : null;
+}
+
+// The key to a mailbox opens only together with the e-mail of the person signed in: in another person's session it is nothing.
+const mailBox = (/** @type {string} */ email) => `mail:${email}`;
+const mailCookie = (/** @type {string} */ value, /** @type {any} */ cfg) => cookie(cookieNames(cfg.origin).mail, value, value ? MAIL_DAYS * 86_400 : 0, cfg.origin);
+export const noMail = (/** @type {any} */ cfg) => mailCookie('', cfg);
+/** The key to the mailbox of the one who asks, or null: not connected in this browser. */
+export function mailKey(/** @type {any} */ req, /** @type {any} */ cfg, /** @type {string} */ email) {
+  const v = readCookies(req)[cookieNames(cfg.origin).mail];
+  const key = v && v.length < 4000 ? sealer(cfg.secret).open(mailBox(email), v)?.r : null;
+  return typeof key === 'string' && key ? key : null;
 }
 
 /** Requests that change something must come from our own page (on top of SameSite=Lax). */
@@ -113,10 +132,12 @@ export function sendJson(/** @type {any} */ res, /** @type {number} */ status, /
 
 // ---- the four steps ----
 
-/** GET /api/auth/login: off to Google's account chooser. */
+/** GET /api/auth/login: off to Google's account chooser. With ?for=mail the one who is signed in connects their work mail. */
 export function login(/** @type {any} */ req, /** @type {any} */ res, cfg = authConfig(), now = Date.now()) {
   if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return sendJson(res, 405, { error: 'method' }); }
   if (!cfg.ready) return redirect(res, '/?auth=off');
+  const mail = new URL(req.url ?? '/', 'http://x').searchParams.get('for') === 'mail', email = mail ? sessionEmail(req, cfg, now) : null;
+  if (mail && !email) return redirect(res, '/?mail=signin#mail');
   const state = b64u(randomBytes(24));
   const verifier = b64u(randomBytes(32));
   const challenge = createHash('sha256').update(verifier).digest('base64url');
@@ -124,14 +145,14 @@ export function login(/** @type {any} */ req, /** @type {any} */ res, cfg = auth
     client_id: cfg.clientId,
     redirect_uri: `${cfg.origin}/api/auth/callback`,
     response_type: 'code',
-    scope: 'openid email',
+    scope: email ? `openid email ${MAIL_SCOPE}` : 'openid email',
     state,
     code_challenge: challenge,
     code_challenge_method: 'S256',
-    prompt: 'select_account',
-    access_type: 'online',
+    // for the mail: a key that lives on after this hour (Google gives it only together with the question to the person)
+    ...(email ? { prompt: 'consent', access_type: 'offline', login_hint: email } : { prompt: 'select_account', access_type: 'online' }),
   });
-  const st = seal({ s: state, v: verifier, x: now + STATE_MIN * 60_000 }, cfg.secret);
+  const st = seal({ s: state, v: verifier, ...(email ? { m: 1 } : {}), x: now + STATE_MIN * 60_000 }, cfg.secret);
   return redirect(res, `${GOOGLE_AUTH}?${q}`, [cookie(cookieNames(cfg.origin).state, st, STATE_MIN * 60, cfg.origin)]);
 }
 
@@ -149,17 +170,18 @@ export async function callback(/** @type {any} */ req, /** @type {any} */ res, c
   if (!cfg.ready) return redirect(res, '/?auth=off');
   const names = cookieNames(cfg.origin);
   const clearState = cookie(names.state, '', 0, cfg.origin);
-  const fail = (/** @type {string} */ why) => {
-    console.warn(`[auth] sign-in refused: ${why}`); // so that the owner can see attempts; never the e-mail or the address
-    return redirect(res, `/?auth=${why}`, [clearState]);
-  };
   const url = new URL(req.url ?? '', 'http://x');
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state') ?? '';
-  const saved = unseal(readCookies(req)[names.state], cfg.secret, now);
+  const saved = unseal(readCookies(req)[names.state], cfg.secret, now), mail = saved?.m === 1;
+  const fail = (/** @type {string} */ why) => {
+    console.warn(`[auth] ${mail ? 'mail' : 'sign-in'} refused: ${why}`); // so that the owner can see attempts; never the e-mail or the address
+    return redirect(res, mail ? `/?mail=${why}#mail` : `/?auth=${why}`, [clearState]);
+  };
   // the same browser that started the sign-in, within 10 minutes (stops login CSRF)
-  if (!code || !saved || typeof saved.s !== 'string' || !same(saved.s, state)) return fail('error');
-  let claims;
+  if (!saved || typeof saved.s !== 'string' || !same(saved.s, state)) return fail('error');
+  if (!code) return fail(mail && url.searchParams.get('error') === 'access_denied' ? 'refused' : 'error');
+  let claims, got;
   try {
     const r = await fetchImpl(GOOGLE_TOKEN, {
       method: 'POST',
@@ -172,7 +194,8 @@ export async function callback(/** @type {any} */ req, /** @type {any} */ res, c
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) return fail('error');
-    claims = idClaims((await r.json())?.id_token);
+    got = await r.json();
+    claims = idClaims(got?.id_token);
   } catch {
     console.warn('[auth] token exchange failed'); // no code, no e-mail in the log
     return fail('error');
@@ -186,6 +209,11 @@ export async function callback(/** @type {any} */ req, /** @type {any} */ res, c
     && email;
   if (!ok) return fail('error');
   if (!cfg.allowed.has(email)) return fail('denied');
+  if (mail) {
+    if (email !== sessionEmail(req, cfg, now)) return fail('other'); // only the mailbox of the one who is signed in
+    if (!String(got.scope ?? '').split(' ').includes(MAIL_SCOPE) || typeof got.refresh_token !== 'string') return fail('refused');
+    return redirect(res, '/#mail', [clearState, mailCookie(sealer(cfg.secret).lock(mailBox(email), { r: got.refresh_token }), cfg)]);
+  }
   const session = seal({ e: email, x: now + SESSION_DAYS * 86_400_000 }, cfg.secret);
   return redirect(res, '/?auth=ok', [clearState, cookie(names.session, session, SESSION_DAYS * 86_400, cfg.origin)]);
 }
@@ -202,7 +230,7 @@ export function me(/** @type {any} */ req, /** @type {any} */ res, cfg = authCon
 export function logout(/** @type {any} */ req, /** @type {any} */ res, cfg = authConfig()) {
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return sendJson(res, 405, { error: 'method' }); }
   if (!sameOrigin(req, cfg.origin)) return sendJson(res, 403, { error: 'origin' });
-  return sendJson(res, 200, { ok: true }, [cookie(cookieNames(cfg.origin).session, '', 0, cfg.origin)]);
+  return sendJson(res, 200, { ok: true }, [cookie(cookieNames(cfg.origin).session, '', 0, cfg.origin), noMail(cfg)]);
 }
 
 /** One entry for the local servers: /api/auth/<step>. */
