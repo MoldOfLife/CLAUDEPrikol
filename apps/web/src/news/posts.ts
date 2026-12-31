@@ -12,23 +12,13 @@ import entry from './img/entry.webp';
 import iowa80 from './img/iowa80.webp';
 import lights from './img/lights.webp';
 import list from './img/list.webp';
-import mail from './img/mail.webp';
 import ratecon from './img/ratecon.webp';
-import rings from './img/rings.webp';
 
 /** `id`: the name of a picture of the code, or the id it got when it was uploaded on the site. */
 export interface Pic { id: string; src: string; w: number; h: number; alt: string; /** whose map or data it is */ by?: string }
 export interface Post { id: string; title: string; text: string; pics?: Pic[] }
 
 export const POSTS: Post[] = [
-  {
-    id: '2026-12-31.t042834', title: 'Рабочая почта на сайте',
-    text: 'На главном экране есть кнопка Mail. Сайт читает переписку по датам и пишет сверху, кто прислал последнее сообщение и что от вас просят. Если ответа ждут дольше 30 минут, кружок краснеет. Открытое здесь письмо становится прочитанным и в Gmail.',
-    pics: [
-      { id: 'rings', src: rings, w: 1000, h: 625, alt: 'Кружки ожидания: 3 и 12 минут жёлтые, 38 минут красный' },
-      { id: 'mail', src: mail, w: 1200, h: 750, alt: 'Список писем с кружками ожидания, справа открыта переписка: сверху написано, что просят' },
-    ],
-  },
   {
     id: '2026-12-29.2', title: 'Адрес находится, пока вы его печатаете',
     text: 'У сайта теперь своя база: 7,3 миллиона адресов компаний и складов США. Раньше точку на карте ждали около 6 секунд, теперь обычно меньше секунды. Огни на картинке и есть эти адреса.',

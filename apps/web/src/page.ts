@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
 
-/** The pages of the site, by the address: the menu, #calc, #list and #mail. A shared route link (#r=…) is the calculator. */
-export type Page = 'home' | 'calc' | 'list' | 'mail';
-export const pageOf = (hash: string): Page => (hash.startsWith('#list') ? 'list' : hash.startsWith('#mail') ? 'mail' : hash === '#calc' || hash.startsWith('#r=') ? 'calc' : 'home');
+/** The three pages of the site, by the address: the menu, #calc and #list. A shared route link (#r=…) is the calculator. */
+export type Page = 'home' | 'calc' | 'list';
+export const pageOf = (hash: string): Page => (hash.startsWith('#list') ? 'list' : hash === '#calc' || hash.startsWith('#r=') ? 'calc' : 'home');
 
 let page: Page = typeof window === 'undefined' ? 'calc' : pageOf(window.location.hash);
 const subs = new Set<() => void>();

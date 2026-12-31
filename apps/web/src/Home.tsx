@@ -10,7 +10,7 @@ import './home.css';
 const TITLE = 'Эта хуйня сделана для афтер аурсов, чтобы автоматизировать наши базовые задачи по подсчёту ETA';
 const ABOUT = 'Алгоритм калькулятора работает точно: он учитывает правила HOS, пробки в час пик и часовые пояса, а об опасной погоде на маршруте предупреждает.';
 
-/** The start: what this is, three big buttons, the photo and the updates in the corner. The names of the buttons are the same in every language. */
+/** The start: what this is, two big buttons, the photo and the updates in the corner. The names of the buttons are the same in every language. */
 export function Home({ soon }: { soon: () => void }) {
   const [ready, setReady] = useState(false); // the halves of the photo move only when there is something to see
   const duo = useRef<HTMLDivElement>(null);
@@ -34,7 +34,6 @@ export function Home({ soon }: { soon: () => void }) {
         <nav className="homeNav" aria-label="HOS ETA">
           <a className="homeBtn red" href="#calc"><span>Calculator</span><Icon name="chevron" /></a>
           <a className="homeBtn" href="#list"><span>List</span><Icon name="chevron" /></a>
-          <a className="homeBtn" href="#mail"><span>Mail</span><Icon name="chevron" /></a>
         </nav>
         <News />
         <div ref={duo} className={ready ? 'duo on' : 'duo'}>

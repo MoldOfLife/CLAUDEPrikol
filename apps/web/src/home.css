@@ -7,9 +7,9 @@
 .homeTop h1>span>span{display:inline-block;animation:wordUp .7s var(--easeOut) both;animation-delay:calc(var(--i)*28ms)}
 .homeTop p{margin:0;max-width:82ch;font-size:max(15px,calc(var(--ph)*.031));line-height:1.45;color:#B4B4BC;text-wrap:pretty;animation:homeFade .8s .42s both}
 
-.homeNav{display:grid;grid-template-rows:repeat(3,1fr);gap:inherit}
+.homeNav{display:grid;grid-template-rows:1fr 1fr;gap:inherit}
 .homeBtn{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:flex-end;justify-content:space-between;padding:calc(var(--ph)*.04) calc(var(--ph)*.05);border:max(2px,calc(var(--ph)*.0045)) solid #fff;border-radius:calc(var(--ph)*.042);color:#fff;font-size:calc(var(--ph)*.125);font-weight:700;letter-spacing:-.035em;line-height:1;text-decoration:none;transition:color .3s,transform .35s var(--easeOut);animation:homeSide .8s .16s var(--easeOut) both}
-.homeBtn+.homeBtn{animation-delay:.25s}.homeBtn+.homeBtn+.homeBtn{animation-delay:.34s}
+.homeBtn+.homeBtn{animation-delay:.25s}
 .homeBtn.red{background:#EC0000;border-color:#EC0000}
 /* the second colour comes in from the left, the way the arrow points */
 .homeBtn::before{content:"";position:absolute;z-index:-1;inset:-2px;background:#fff;transform:scaleX(0);transform-origin:left;transition:transform .5s var(--easeOut)}

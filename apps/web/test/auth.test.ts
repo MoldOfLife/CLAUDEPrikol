@@ -119,6 +119,12 @@ describe('Google sign-in flow', () => {
     expect(ok.statusCode).toBe(200);
     expect(cookiesOf(ok)[0]).toMatch(/Max-Age=0/);
   });
+  it('wipes the mailbox key the removed mail page may have left, and nothing else', () => {
+    const ask = (cookie: string) => { const r = mkRes(); me({ method: 'GET', headers: { cookie } }, r, cfg, NOW); return ([] as string[]).concat(r.headers['set-cookie'] ?? r.headers['Set-Cookie'] ?? []); };
+    const name = cfg.origin.startsWith('https') ? '__Host-hos_m' : 'hos_m';
+    expect(ask(`a=1; ${name}=sealed`)).toEqual([expect.stringMatching(new RegExp(`^${name}=; .*Max-Age=0`))]);
+    expect(ask('a=1')).toEqual([]);
+  });
 });
 
 describe('/api/ai gate', () => {

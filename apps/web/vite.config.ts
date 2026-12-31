@@ -15,8 +15,6 @@ import aiHandler from '../../api/ai.mjs';
 import listsHandler from '../../api/lists.mjs';
 // @ts-ignore plain JS module shared with the Vercel function
 import newsHandler from '../../api/news.mjs';
-// @ts-ignore plain JS module shared with the Vercel function
-import mailHandler from '../../api/mail.mjs';
 // @ts-ignore plain JS module shared with the Vercel functions
 import { authRoute } from '../../api/_lib/auth.mjs';
 // @ts-ignore plain JS module shared with /middleware.ts
@@ -57,10 +55,6 @@ function localApi(): Plugin {
     server.middlewares.use('/api/news', (req, res) => {
       req.url = '/api/news' + (req.url ?? '');
       void newsHandler(req, res);
-    });
-    server.middlewares.use('/api/mail', (req, res) => {
-      req.url = '/api/mail' + (req.url ?? '');
-      void mailHandler(req, res);
     });
   };
   // the shared lists and the edited posts without a sign-in and a database, only on the servers of this computer (never set on Vercel)

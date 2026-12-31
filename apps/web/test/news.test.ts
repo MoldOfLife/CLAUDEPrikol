@@ -61,7 +61,7 @@ describe('the feed', () => {
   });
   it('knows its addresses', () => {
     expect(['', '#calc', '#newspaper', '#news', '#news/lights', '#news/nothing', '#news/'].map((h) => levelOf(h, POSTS))).toEqual([0, 0, 0, 1, 2, 1, 1]);
-    expect(picOf('#news/lights', POSTS)).toBe(PICS.find((p) => p.id === 'lights'));
+    expect(picOf('#news/lights', POSTS)).toBe(PICS[0]);
     expect(['', '#news', '#news/', '#news/nothing', '#news/lights/x'].map((h) => picOf(h, POSTS))).toEqual([null, null, null, null, null]);
     expect(levelOf('#news/lights', merge({ '2026-12-29.2': { t: 'a', x: '' } }))).toBe(1); // taken out of the post: only the feed
   });

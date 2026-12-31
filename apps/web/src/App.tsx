@@ -4,7 +4,7 @@ import {
   computeEta, formatHHMM, formatInTz, formatTimeInTz, parseHHMM,
   NORMAL_STOPS, SPEED_PROFILES, TIMEZONES, type EtaResult, type Mode, type WorkStop,
 } from '@hos/engine';
-import { addressesOf, loadSaved, newId, orderHint, persistSaved, sameOrder, tripOrder, type SavedEta } from './saved';
+import { addressesOf, loadSaved, newId, persistSaved, sameOrder, tripOrder, type SavedEta } from './saved';
 import { clearCaches } from './routeCache';
 // The map (and its 1 MB library) loads after the panel is already on screen.
 // the import (document readers, rules) loads only when it is first opened
@@ -376,12 +376,10 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       mode: sn.mode, speedMph: r.speedMph, miles: sn.miles,
       drive: sn.drive, shift: sn.shift, cycle: sn.cycle, totalMin: r.totalMin, drivingMin: r.drivingMin,
       ...(calc.team ? { team: true } : {}),
-      ...(!manual && placed.length > 1 ? { way: [cityState(placed[0].place!), cityState(placed[placed.length - 1].place!)] as [string, string] } : {}),
     };
     const next = [entry, ...saved];
     setSaved(next); persistSaved(next);
     tripOrder.set({ order: entry.order, route: addressesOf(trip.get().stops) });
-    orderHint.clear();
     setSaveSheet(false);
     setSaveFx('saved');
     window.setTimeout(() => setSaveFx(''), 1600);
@@ -771,7 +769,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       )}
       {dragging && !importIn && <div className="dropZone" aria-hidden="true"><span>{t.importDrop}</span></div>}
       {saveSheet && calc && (
-        <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} initial={load?.number || orderHint.get(stops)} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
+        <SaveSheet etaLabel={formatInTz(calc.r.etaMs, tz.iana, locale)} recent={recentOrders} initial={load?.number ?? ''} onSave={saveToOrder} onClose={() => setSaveSheet(false)} />
       )}
       {broker && calc && (
         <BrokerSheet etaMs={calc.r.etaMs} tzId={tz.id} truck={start} final={checks.find((c) => c.final) ?? null} to={placed.length ? cityState(placed[placed.length - 1].place!) : ''}

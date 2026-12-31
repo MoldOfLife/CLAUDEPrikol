@@ -4,11 +4,9 @@ import { usePage } from './page';
 
 const loadCalc = () => import('./App');
 const loadLists = () => import('./lists/Lists');
-const loadMail = () => import('./mail/Mail');
-const loadAll = () => { void loadCalc(); void loadLists(); void loadMail(); };
+const loadBoth = () => { void loadCalc(); void loadLists(); };
 const Calc = lazy(() => loadCalc().then((m) => ({ default: m.App })));
 const Lists = lazy(() => loadLists().then((m) => ({ default: m.Lists })));
-const Mail = lazy(() => loadMail().then((m) => ({ default: m.Mail })));
 
 export function Root() {
   const page = usePage();
@@ -24,9 +22,8 @@ export function Root() {
   return (
     <>
       {opened && <div ref={calc} className={page === 'calc' ? 'pg' : 'pg off'}><Suspense fallback={null}><Calc /></Suspense></div>}
-      {page === 'home' && <Home soon={loadAll} />}
+      {page === 'home' && <Home soon={loadBoth} />}
       {page === 'list' && <Suspense fallback={null}><Lists /></Suspense>}
-      {page === 'mail' && <Suspense fallback={null}><Mail /></Suspense>}
     </>
   );
 }
