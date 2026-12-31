@@ -14,7 +14,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 it('opens the right page for an address', async () => {
   const { pageOf } = await import('../src/page');
-  expect(['', '#calc', '#list', '#r=abc', '#other'].map(pageOf)).toEqual(['home', 'calc', 'list', 'calc', 'home']);
+  expect(['', '#calc', '#list', '#mail', '#r=abc', '#other'].map(pageOf)).toEqual(['home', 'calc', 'list', 'mail', 'calc', 'home']);
 });
 
 it('goes to the menu after a share link has wiped itself from the address', async () => {
